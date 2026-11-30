@@ -750,7 +750,7 @@ class EB_LAMMPS(CMakeMake):
                 os.path.join(shock_examples_path, "hugonoistat", "in.hugoniostat"),
                 msst_test_path,
             ]
-            test_paths = test_paths + sanity_check_test_inputs_shock
+            test_paths.extend(sanity_check_test_inputs_shock)
         else:
             msst_test_path = os.path.join(self.installdir, "examples", "msst", "in.msst")
 
