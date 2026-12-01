@@ -91,7 +91,7 @@ class EB_OpenBLAS(ConfigureMake):
             msg = "Note:\n\n"
             msg += "Easyconfig parameter max_num_threads is not set, so build option NUM_THREADS will not be set.\n"
             msg += "OpenBLAS will default to a maximum number of threads equal to the total number of CPU cores "
-            msg += "on the build host, which may be too low if the OpenBLAS installation is used "
+            msg += "on the build host,\nwhich may be too low if the OpenBLAS installation is used "
             msg += "on a system with more CPU cores.\n"
             print_msg(msg, log=self.log)
 
