@@ -90,7 +90,7 @@ class EB_wxPython(PythonPackage):
             pyver = pyver[0] + pyver[2]
 
             installopts = ' '.join([self.cfg['installopts']] + self.py_installopts)
-            cmd = "pip install %(installopts)s --prefix=%(prefix)s dist/wxPython-%(version)s-cp%(pyver)s*.whl" % {
+            cmd = "pip install %(installopts)s --prefix=%(prefix)s dist/wx[pP]ython-%(version)s-cp%(pyver)s*.whl" % {
                 'installopts': installopts,
                 'prefix': self.installdir,
                 'version': self.version,
@@ -129,6 +129,9 @@ class EB_wxPython(PythonPackage):
             files.extend([os.path.join('bin', 'wxrc')])
             dirs.extend(['include', 'share'])
             py_bins.extend(['alacarte', 'alamode', 'wrap'])
+        elif LooseVersion(self.version) >= LooseVersion("4.3"):
+            majver = '3.3'  # this is 3.3 in ver 4.3.x
+            py_bins.extend(['slices', 'slicesshell'])
         elif LooseVersion(self.version) >= LooseVersion("4.2"):
             majver = '3.2'  # this is 3.2 in ver 4.2.x
             py_bins.extend(['slices', 'slicesshell'])
