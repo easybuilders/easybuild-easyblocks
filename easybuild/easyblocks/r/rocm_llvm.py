@@ -85,6 +85,7 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
 
             if rocr_runtime_path and os.path.exists(rocr_runtime_path):
                 self._cmakeopts.update({
+                    'OFFLOAD_EXTERNAL_PROJECT_UNIFIED_ROCR': 'ON',
                     'LIBOMPTARGET_EXTERNAL_PROJECT_HSA_PATH': rocr_runtime_path,
                     'OFFLOAD_EXTERNAL_PROJECT_ROCR_CMAKE_ARGS': f'-DCMAKE_PREFIX_PATH={cmake_prefix_path}'
                 })
