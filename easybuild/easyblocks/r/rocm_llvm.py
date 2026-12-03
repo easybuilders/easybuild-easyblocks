@@ -29,6 +29,7 @@ EasyBuild support for building and installing ROCm-LLVM, AMD's fork of the LLVM 
 @author: Bob Dröge (University of Groningen)
 @author: Jan Andre Reuter (jan@zyten.de)
 """
+import glob
 import os
 from tempfile import mkdtemp
 
@@ -70,19 +71,29 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
             cmake_opts['LLVM_EXTERNAL_PROJECTS'] = '"device-libs"'
             cmake_opts['LLVM_EXTERNAL_DEVICE_LIBS_SOURCE_DIR'] = os.path.join(self.llvm_src_dir, 'amd', 'device-libs')
 
-        self._cmakeopts.update(cmake_opts)
-
-        if LooseVersion('20') <= LooseVersion(self.version) <= LooseVersion('23'):
+        if LooseVersion('22') <= LooseVersion(self.version):
             # Set HSA path if ROCR-Runtime source directory exists
-            rocr_runtime_path = os.path.join(self.start_dir, '..', 'ROCR-Runtime-rocm-7.2.3')
+            # Dynamically find ROCR-Runtime directory by glob pattern matching
+            parent_dir = os.path.join(self.start_dir, '..')
+            rocr_matches = glob.glob(os.path.join(parent_dir, 'ROCR-Runtime-rocm-*'))
+            rocr_runtime_path = rocr_matches[0] if rocr_matches else None
+            rocm_systems_matches = glob.glob(os.path.join(parent_dir, 'rocm-systems-*'))
+            rocm_systems_path = rocm_systems_matches[0] if rocm_systems_matches else None
+            # Pass CMAKE_PREFIX_PATH to the ROCR external project so it can find ClangConfig.cmake
+            # Use the build dir so cmake can find it after clang is built but before ROCR configures
+            cmake_prefix_path = os.path.join(self.llvm_obj_dir_stage1, 'lib', 'cmake')
 
-            if os.path.exists(rocr_runtime_path):
-                # Pass CMAKE_PREFIX_PATH to the ROCR external project so it can find ClangConfig.cmake
-                # Use the build dir so cmake can find it after clang is built but before ROCR configures
-                cmake_prefix_path = os.path.join(self.llvm_obj_dir_stage1, 'lib', 'cmake')
-
+            if rocr_runtime_path and os.path.exists(rocr_runtime_path):
                 self._cmakeopts.update({
                     'LIBOMPTARGET_EXTERNAL_PROJECT_HSA_PATH': rocr_runtime_path,
+                    'OFFLOAD_EXTERNAL_PROJECT_ROCR_CMAKE_ARGS': f'-DCMAKE_PREFIX_PATH={cmake_prefix_path}'
+                })
+            if rocm_systems_path and os.path.exists(rocm_systems_path):
+                # Check for unified ROCr pattern (ROCm 10.0+ with rocm-systems)
+                unified_rocr_path = os.path.join(rocm_systems_path, 'projects', 'rocr-runtime')
+                self._cmakeopts.update({
+                    'OFFLOAD_EXTERNAL_PROJECT_UNIFIED_ROCR': 'ON',
+                    'LIBOMPTARGET_EXTERNAL_PROJECT_HSA_PATH': unified_rocr_path,
                     'OFFLOAD_EXTERNAL_PROJECT_ROCR_CMAKE_ARGS': f'-DCMAKE_PREFIX_PATH={cmake_prefix_path}'
                 })
             # Device-libs are always built in stage 1, regardless of bootstrap
@@ -93,6 +104,8 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
             self.runtimes_cmake_args['AMDDeviceLibs_DIR'] = amddevicelibs_dir
             # Also set for the amdgcn-amd-amdhsa per-target runtime
             self._cmakeopts['RUNTIMES_amdgcn-amd-amdhsa_AMDDeviceLibs_DIR'] = amddevicelibs_dir
+            self._cmakeopts.update(cmake_opts)
+
         amd_gfx_list = build_option('amdgcn_capabilities', default=[])
         if not amd_gfx_list and 'amdgcn_capabilities' in self.cfg:
             amd_gfx_list = self.cfg['amdgcn_capabilities']
