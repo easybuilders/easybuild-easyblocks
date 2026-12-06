@@ -146,7 +146,6 @@ class RPackage(ExtensionEasyBlock):
             confargs,
             confvars,
             prefix,
-            '--no-clean-on-error',
             self.cfg['installopts'],
         ])
 
@@ -182,19 +181,12 @@ class RPackage(ExtensionEasyBlock):
 
     def check_install_output(self, output):
         """
-        Check output of installation command, and clean up installation if needed.
+        Report errors from the installer after R has handled cleanup.
         """
         errors = re.findall(r"^ERROR:.*", output, flags=re.I | re.M)
 
         if errors:
             self.log.info(f"R package {self.name} failed with error:\n" + '\n'.join(errors))
-            cmd = "R -q --no-save"
-            stdin = """
-            remove.library(%s)
-            """ % self.name
-            # remove package if errors were detected
-            # it's possible that some of the dependencies failed, but the package itself was installed
-            run_shell_cmd(cmd, fail_on_error=False, stdin=stdin)
             raise EasyBuildError(f"Errors detected during installation of R package {self.name}!")
         else:
             self.log.info(f"R package {self.name} installed succesfully")
