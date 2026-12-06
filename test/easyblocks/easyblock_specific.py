@@ -36,6 +36,7 @@ import tempfile
 import textwrap
 from pathlib import Path
 from unittest import TestLoader, TextTestRunner
+from unittest.mock import Mock, patch
 from test.easyblocks.module import cleanup
 
 import easybuild.tools.options as eboptions
@@ -47,6 +48,7 @@ import easybuild.easyblocks.p.python as python
 import easybuild.easyblocks.p.pytorch as pytorch
 from easybuild.base.testing import TestCase
 from easybuild.easyblocks.generic.cmakemake import det_cmake_version
+from easybuild.easyblocks.generic.rpackage import RPackage
 from easybuild.easyblocks.generic.toolchain import Toolchain
 from easybuild.easyblocks.tensorflow import det_binutils_bin_path
 from easybuild.framework.easyblock import EasyBlock, get_easyblock_instance
@@ -95,6 +97,31 @@ class EasyBlockSpecificTest(TestCase):
         modify_env(os.environ, self.orig_environ, verbose=False)
 
         super().tearDown()
+
+    def test_rpackage_install_leaves_error_cleanup_to_r(self):
+        """R must be able to clean up a failed installation and restore a previous package."""
+        package = RPackage.__new__(RPackage)
+        package.cfg = {'start_dir': self.tmpdir, 'preinstallopts': '', 'installopts': ''}
+        package.configureargs = []
+        package.configurevars = []
+        package.log = Mock()
+
+        command, _ = package.make_cmdline_cmd(prefix=self.tmpdir)
+        self.assertIn('R CMD INSTALL', command)
+        self.assertIn('--library=', command)
+        self.assertNotIn('--no-clean-on-error', command)
+
+    def test_rpackage_reports_install_error_without_removing_package(self):
+        """An install error must not trigger removal of a package restored by R."""
+        package = RPackage.__new__(RPackage)
+        package.cfg = {'name': 'example'}
+        package.ext = {'name': 'example'}
+        package.log = Mock()
+
+        with patch('easybuild.easyblocks.generic.rpackage.run_shell_cmd') as run_cmd:
+            with self.assertRaisesRegex(EasyBuildError, 'Errors detected during installation of R package example'):
+                package.check_install_output("ERROR: loading failed for package 'example'")
+        run_cmd.assert_not_called()
 
     def test_toolchain_external_modules(self):
         """Test use of Toolchain easyblock with external modules."""
