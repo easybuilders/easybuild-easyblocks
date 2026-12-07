@@ -72,25 +72,17 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
             cmake_opts['LLVM_EXTERNAL_DEVICE_LIBS_SOURCE_DIR'] = os.path.join(self.llvm_src_dir, 'amd', 'device-libs')
 
         if LooseVersion('22') <= LooseVersion(self.version):
-            # Set HSA path if ROCR-Runtime source directory exists
-            # Dynamically find ROCR-Runtime directory by glob pattern matching
+            # Set HSA path from rocm-systems source directory
+            # Both ROCm 7.2.3+ and ROCm 10.0+ use rocm-systems for ROCR-Runtime
             parent_dir = os.path.join(self.start_dir, '..')
-            rocr_matches = glob.glob(os.path.join(parent_dir, 'ROCR-Runtime-rocm-*'))
-            rocr_runtime_path = rocr_matches[0] if rocr_matches else None
             rocm_systems_matches = glob.glob(os.path.join(parent_dir, 'rocm-systems-*'))
             rocm_systems_path = rocm_systems_matches[0] if rocm_systems_matches else None
             # Pass CMAKE_PREFIX_PATH to the ROCR external project so it can find ClangConfig.cmake
             # Use the build dir so cmake can find it after clang is built but before ROCR configures
             cmake_prefix_path = os.path.join(self.llvm_obj_dir_stage1, 'lib', 'cmake')
 
-            if rocr_runtime_path and os.path.exists(rocr_runtime_path):
-                self._cmakeopts.update({
-                    'OFFLOAD_EXTERNAL_PROJECT_UNIFIED_ROCR': 'ON',
-                    'LIBOMPTARGET_EXTERNAL_PROJECT_HSA_PATH': rocr_runtime_path,
-                    'OFFLOAD_EXTERNAL_PROJECT_ROCR_CMAKE_ARGS': f'-DCMAKE_PREFIX_PATH={cmake_prefix_path}'
-                })
             if rocm_systems_path and os.path.exists(rocm_systems_path):
-                # Check for unified ROCr pattern (ROCm 10.0+ with rocm-systems)
+                # Use unified ROCr path from rocm-systems/projects/rocr-runtime
                 unified_rocr_path = os.path.join(rocm_systems_path, 'projects', 'rocr-runtime')
                 self._cmakeopts.update({
                     'OFFLOAD_EXTERNAL_PROJECT_UNIFIED_ROCR': 'ON',
