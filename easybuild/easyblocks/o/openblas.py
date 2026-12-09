@@ -14,7 +14,7 @@ from easybuild.easyblocks.generic.cmakemake import CMakeMake
 from easybuild.framework.easyconfig import CUSTOM
 from easybuild.tools.build_log import EasyBuildError, print_warning
 from easybuild.tools.config import build_option
-from easybuild.tools.filetools import apply_regex_substitutions, symlink
+from easybuild.tools.filetools import symlink
 from easybuild.tools.run import run_shell_cmd
 from easybuild.tools.systemtools import AARCH64, POWER, get_cpu_architecture, get_shared_lib_ext
 from easybuild.tools.toolchain.compiler import OPTARCH_GENERIC
@@ -213,9 +213,9 @@ class EB_OpenBLAS(CMakeMake):
         """ Custom sanity check for OpenBLAS """
         shlib_ext = get_shared_lib_ext()
         inc_files = ['cblas.h', 'f77blas.h', 'lapacke_config.h', 'lapacke.h',
-                      'lapacke_mangling.h', 'lapacke_utils.h', 'openblas_config.h']
+                     'lapacke_mangling.h', 'lapacke_utils.h', 'openblas_config.h']
         custom_paths = {
-            'files': [f'include/openblas/{x}' for x in inc_files] + 
+            'files': [f'include/openblas/{x}' for x in inc_files] +
                      ['lib/libopenblas.a', f'lib/libopenblas.{shlib_ext}'],
             'dirs': [],
         }
