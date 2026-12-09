@@ -702,6 +702,11 @@ class EB_LAMMPS(CMakeMake):
             if self.cuda and not self.nvidia_gpu_found:
                 # these tests require libcuda.so that is *not* a stub, so skip them
                 skipped_tests += "|LibraryOpen|LibraryProperties|LammpsClass|NeighborClass"
+
+            # avoid that too many tests are run in parallel, only use half the available cores
+            n_cores = max(1, self.cfg.parallel // 2)
+            test_cmd += f" -j {n_cores}"
+
             test_cmd += f' -LE unstable -E "{skipped_tests}"'
             self.log.debug(f"Running tests using test_cmd = '{test_cmd}' as test_cmd")
             self.cfg['test_cmd'] = test_cmd
