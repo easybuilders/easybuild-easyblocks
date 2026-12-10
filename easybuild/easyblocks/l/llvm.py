@@ -219,6 +219,10 @@ class EB_LLVM(CMakeMake):
             'build_openmp_offload': [True, "Build the LLVM OpenMP offload runtime", CUSTOM],
             'build_openmp_tools': [True, "Build the LLVM OpenMP tools interface", CUSTOM],
             'build_runtimes': [False, "Build the LLVM runtimes (compiler-rt, libunwind, libcxx, libcxxabi)", CUSTOM],
+            'build_target_amdgpu': [None, "Build the AMDGPU target (and offload runtime); if None this is decided "
+                                          "based on a ROCR-Runtime dependency or AMDGCN capabilities", CUSTOM],
+            'build_target_nvptx': [None, "Build the NVPTX target (and offload runtime); if None this is decided "
+                                         "based on a CUDA dependency or CUDA compute capabilities", CUSTOM],
             'build_targets': [None, "Build targets for LLVM (host architecture if None). Possible values: " +
                                     ', '.join(ALL_TARGETS), CUSTOM],
             'debug_tests': [True, "Enable verbose output for tests", CUSTOM],
@@ -454,6 +458,19 @@ class EB_LLVM(CMakeMake):
                 print_warning("Both 'amd_gfx_list' and build option 'amdgcn_capabilities' "
                               "are set, please use only the build option 'amdgcn_capabilities'")
 
+        # GPU targets are enabled based on dependencies and configured capabilities,
+        # unless explicitly enabled/disabled via 'build_target_nvptx' / 'build_target_amdgpu'
+        nvptx_forced = self.cfg['build_target_nvptx']
+        amdgpu_forced = self.cfg['build_target_amdgpu']
+        if nvptx_forced is False:
+            self.log.info("NVPTX target explicitly disabled, ignoring CUDA dependency/compute capabilities")
+            cuda_cc_list = []
+        if amdgpu_forced is False:
+            self.log.info("AMDGPU target explicitly disabled, ignoring ROCR-Runtime dependency/AMDGCN capabilities")
+            amd_gfx_list = []
+        cuda_dep = ('cuda' in self.deps or cuda_toolchain) and nvptx_forced is not False
+        rocr_dep = 'rocr-runtime' in self.deps and amdgpu_forced is not False
+
         # Build targets
         build_targets = self.cfg['build_targets'] or []
         if not build_targets:
@@ -465,11 +482,14 @@ class EB_LLVM(CMakeMake):
 
             # If CUDA is included as a dep, add NVPTX as a target
             # There are (old) toolchains with CUDA as part of the toolchain
-            if 'cuda' in self.deps or cuda_toolchain:
+            if cuda_dep:
                 self.log.info("CUDA dependency detected, adding NVPTX as a target")
                 build_targets.append(BUILD_TARGET_NVPTX)
             elif cuda_cc_list:
                 self.log.info("CUDA compute capabilities specified, adding NVPTX as a target")
+                build_targets.append(BUILD_TARGET_NVPTX)
+            elif nvptx_forced:
+                self.log.info("NVPTX target explicitly enabled")
                 build_targets.append(BUILD_TARGET_NVPTX)
 
             # For AMDGPU support during runtime we need ROCR-Runtime and ROCT-Thunk-Interface. While split into
@@ -479,11 +499,14 @@ class EB_LLVM(CMakeMake):
             # an offload-capable compiler runtime, and will try to dlopen the required libraries at runtime.
             # Therefore, also allow the build without ROCR-Runtime, with only the desired architecture list being set.
             # https://openmp.llvm.org/SupportAndFAQ.html#q-how-to-build-an-openmp-amdgpu-offload-capable-compiler
-            if 'rocr-runtime' in self.deps:
+            if rocr_dep:
                 self.log.info("ROCR-Runtime dependency detected, adding AMDGPU as a target")
                 build_targets.append(BUILD_TARGET_AMDGPU)
             elif amd_gfx_list:
                 self.log.info("AMD GPU list specified, adding AMDGPU as a target")
+                build_targets.append(BUILD_TARGET_AMDGPU)
+            elif amdgpu_forced:
+                self.log.info("AMDGPU target explicitly enabled")
                 build_targets.append(BUILD_TARGET_AMDGPU)
 
             self.cfg['build_targets'] = build_targets
@@ -502,13 +525,17 @@ class EB_LLVM(CMakeMake):
         self.nvptx_target_cond = (BUILD_TARGET_NVPTX in build_targets) or all_target_cond
         self.amdgpu_target_cond = (BUILD_TARGET_AMDGPU in build_targets) or all_target_cond
 
-        if ('cuda' in self.deps or cuda_toolchain) and not self.nvptx_target_cond:
+        if nvptx_forced is False and self.nvptx_target_cond:
+            raise EasyBuildError("NVPTX target explicitly disabled, but included in manually specified build targets")
+        if amdgpu_forced is False and self.amdgpu_target_cond:
+            raise EasyBuildError("AMDGPU target explicitly disabled, but included in manually specified build targets")
+        if cuda_dep and not self.nvptx_target_cond:
             raise EasyBuildError("CUDA dependency detected, but NVPTX not in manually specified build targets")
         if cuda_cc_list and not self.nvptx_target_cond:
             raise EasyBuildError(
                 "CUDA compute capabilities specified, but NVPTX not in manually specified build targets"
             )
-        if 'rocr-runtime' in self.deps and not self.amdgpu_target_cond:
+        if rocr_dep and not self.amdgpu_target_cond:
             raise EasyBuildError(
                 "ROCR-Runtime dependency detected, but AMDGPU not in manually specified build targets"
             )
