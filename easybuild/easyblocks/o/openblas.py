@@ -11,7 +11,7 @@ import re
 from easybuild.tools import LooseVersion
 from easybuild.easyblocks.generic.configuremake import ConfigureMake
 from easybuild.framework.easyconfig import CUSTOM
-from easybuild.tools.build_log import EasyBuildError, print_warning
+from easybuild.tools.build_log import EasyBuildError, print_msg, print_warning
 from easybuild.tools.config import build_option
 from easybuild.tools.filetools import apply_regex_substitutions
 from easybuild.tools.run import run_shell_cmd
@@ -37,6 +37,7 @@ class EB_OpenBLAS(ConfigureMake):
                                                     "due to numerical errors", CUSTOM],
             'max_failing_lapack_tests_other_errors': [0, "Maximum number of LAPACK tests failing "
                                                       "due to non-numerical errors", CUSTOM],
+            'max_num_threads': [None, "Maximum number of threads that OpenBLAS can use", CUSTOM],
             'run_lapack_tests': [False, "Run LAPACK tests during test step, "
                                         "and check whether failing tests exceeds threshold", CUSTOM],
         }
@@ -81,6 +82,18 @@ class EB_OpenBLAS(ConfigureMake):
             'INTERFACE64': '1',
             'SYMBOLSUFFIX': self.cfg['ilp64_symbol_suffix'],
         }
+
+        # set the maximum number of threads that OpenBLAS can use;
+        # defaults to the number of cores on the build host if not specified
+        if self.cfg['max_num_threads']:
+            default_opts['NUM_THREADS'] = self.cfg['max_num_threads']
+        else:
+            msg = "Note:\n\n"
+            msg += "Easyconfig parameter max_num_threads is not set, so build option NUM_THREADS will not be set.\n"
+            msg += "OpenBLAS will default to a maximum number of threads equal to the total number of CPU cores "
+            msg += "on the build host,\nwhich may be too low if the OpenBLAS installation is used "
+            msg += "on a system with more CPU cores.\n"
+            print_msg(msg, log=self.log)
 
         # ensure build/test/install options don't persist between iterations
         if self.cfg['enable_ilp64']:
