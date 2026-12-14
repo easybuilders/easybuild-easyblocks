@@ -1043,6 +1043,7 @@ class EasyBlockSpecificTest(TestCase):
                 # mock configure step of parent class, so ./configure is not actually run
                 with self.mocked_stderr() as stderr_buf:
                     with mock.patch.object(ConfigureMake, 'configure_step') as parent_configure_step:
+                        # Check for error if we expect one
                         if 'error' in test_case:
                             with self.assertRaisesRegex(EasyBuildError, test_case['error']):
                                 curl_inst.configure_step()
@@ -1050,12 +1051,15 @@ class EasyBlockSpecificTest(TestCase):
                             curl_inst.configure_step()
                     stderr = stderr_buf.getvalue()
 
+                # Check that the parent configur step isn't called on error
+                # And check that configopts match expected configopts if when there was no error
                 if 'error' in test_case:
                     parent_configure_step.assert_not_called()
                 else:
                     parent_configure_step.assert_called_once()
                     self.assertEqual(curl_inst.cfg['configopts'].split(), test_case['configopts'])
 
+                # Check for expected warning
                 if test_case.get('warning'):
                     self.assertIn(test_case['warning'], stderr)
                 else:
