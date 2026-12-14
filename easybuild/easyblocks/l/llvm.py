@@ -1195,7 +1195,9 @@ class EB_LLVM(CMakeMake):
 
         # 20.1+ uses a generic IR for OpenMP DeviceRTL
         if self.cfg['build_openmp_offload'] and LooseVersion(self.version) < '20.1':
-            gpu_archs = self.cfg.get_cuda_cc_template_value("cuda_sm_space_sep", required=False).split()
+            gpu_archs = []
+            if self.nvptx_target_cond:
+                gpu_archs += self.cfg.get_cuda_cc_template_value("cuda_sm_space_sep", required=False).split()
             gpu_archs += self.amd_gfx
             if gpu_archs:
                 self.general_opts['LIBOMPTARGET_DEVICE_ARCHITECTURES'] = self.list_to_cmake_arg(gpu_archs)
