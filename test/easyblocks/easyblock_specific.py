@@ -35,7 +35,7 @@ import sys
 import tempfile
 import textwrap
 from pathlib import Path
-from unittest import TestLoader, TextTestRunner
+from unittest import TestLoader, TextTestRunner, mock
 from test.easyblocks.module import cleanup
 
 import easybuild.tools.options as eboptions
@@ -46,17 +46,18 @@ import easybuild.easyblocks.l.lammps as lammps
 import easybuild.easyblocks.p.python as python
 import easybuild.easyblocks.p.pytorch as pytorch
 from easybuild.base.testing import TestCase
-from easybuild.easyblocks.curl import EB_cURL, is_ca_location_already_defined
+from easybuild.easyblocks.curl import EB_cURL
 from easybuild.easyblocks.generic.cmakemake import det_cmake_version
+from easybuild.easyblocks.generic.configuremake import ConfigureMake
 from easybuild.easyblocks.generic.toolchain import Toolchain
 from easybuild.easyblocks.tensorflow import det_binutils_bin_path
 from easybuild.framework.easyblock import EasyBlock, get_easyblock_instance
 from easybuild.framework.easyconfig.easyconfig import process_easyconfig
 from easybuild.tools import config
 from easybuild.tools.build_log import EasyBuildError
-from easybuild.tools.config import GENERAL_CLASS, get_module_syntax
+from easybuild.tools.config import GENERAL_CLASS, build_option, get_module_syntax, update_build_option
 from easybuild.tools.environment import modify_env
-from easybuild.tools.filetools import adjust_permissions, mkdir, move_file, remove_dir, symlink, write_file
+from easybuild.tools.filetools import adjust_permissions, mkdir, move_file, remove_dir, remove_file, symlink, write_file
 from easybuild.tools.modules import modules_tool
 from easybuild.tools.options import set_tmpdir
 from easybuild.tools.run import RunShellCmdResult
@@ -923,63 +924,143 @@ class EasyBlockSpecificTest(TestCase):
 
     def test_curl_sysroot_ca_bundle(self):
         """Test use of CA bundle from sysroot in custom easyblock for cURL."""
-        self.assertFalse(is_ca_location_already_defined('--with-zlib --with-ca-fallback'))
-        for opts in ('--with-ca-bundle=/etc/ssl/cert.pem', '--with-ca-path=/etc/ssl/certs',
-                     '--without-ca-bundle', '--with-zlib --without-ca-path --with-ssl'):
-            self.assertTrue(is_ca_location_already_defined(opts), opts)
+        # restore original value of sysroot build option at the end of this test, also when it fails
+        self.addCleanup(update_build_option, 'sysroot', build_option('sysroot'))
 
         sysroot = os.path.join(self.tmpdir, 'sysroot')
         sysroot_bundle = os.path.join(sysroot, 'etc', 'ssl', 'certs', 'ca-certificates.crt')
-        other_bundle = os.path.join(self.tmpdir, 'ca.crt')
-        write_file(other_bundle, '')
+        custom_bundle = os.path.join(self.tmpdir, 'custom-ca.crt')
+        write_file(custom_bundle, '')
 
-        test_ec_path = os.path.join(self.tmpdir, 'cURL-8.17.0.eb')
-        write_file(test_ec_path, '\n'.join([
+        ec_txt = '\n'.join([
             "name = 'cURL'",
             "version = '8.17.0'",
             "homepage = 'https://curl.se'",
             "description = 'just a test'",
             "toolchain = SYSTEM",
-            "configopts = '--with-zlib'",
-        ]))
-        curl_inst = get_easyblock_instance(process_easyconfig(test_ec_path)[0])
-        self.assertTrue(isinstance(curl_inst, EB_cURL))
+        ])
+        missing_bundle_warning = f"CA bundle {sysroot_bundle} not found in sysroot"
+        invalid_bundle_error = "ca_bundle_sysroot must be an absolute path to an existing file"
 
-        # no CA bundle in sysroot: warning, no extra configure option
-        self.mock_stderr(True)
-        curl_inst.add_sysroot_ca_bundle(sysroot)
-        stderr = self.get_stderr()
-        self.mock_stderr(False)
-        self.assertIn(f"CA bundle {sysroot_bundle} not found in sysroot", stderr)
-        self.assertEqual(curl_inst.cfg['configopts'].split(), ['--with-zlib'])
+        # Each test case specifies:
+        # - sysroot: value for sysroot build option
+        # - bundle_in_sysroot: whether <sysroot>/etc/ssl/certs/ca-certificates.crt exists
+        # - ec_params: easyconfig parameters (on top of configopts = '--with-zlib')
+        # - configopts: expected configure options after configure step, or
+        # - error: expected error pattern
+        # - warning: expected warning (if not specified, no warning on missing CA bundle should be printed)
+        test_cases = [
+            {
+                'descr': "no sysroot: ca_bundle_sysroot is ignored",
+                'sysroot': None,
+                'bundle_in_sysroot': True,
+                'ec_params': {'ca_bundle_sysroot': custom_bundle},
+                'configopts': ['--with-zlib'],
+            },
+            {
+                'descr': "sysroot, no CA bundle in sysroot: warning, no CA bundle option",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': False,
+                'configopts': ['--with-zlib'],
+                'warning': missing_bundle_warning,
+            },
+            {
+                'descr': "sysroot, CA bundle in sysroot: CA bundle option is added",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': True,
+                'configopts': ['--with-zlib', f'--with-ca-bundle={sysroot_bundle}'],
+            },
+            {
+                'descr': "sysroot, CA path already in configopts: left alone",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': True,
+                'ec_params': {'configopts': '--with-zlib --with-ca-path=/etc/ssl/certs'},
+                'configopts': ['--with-zlib', '--with-ca-path=/etc/ssl/certs'],
+            },
+            {
+                'descr': "sysroot, CA bundle disabled in configopts: left alone",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': True,
+                'ec_params': {'configopts': '--with-zlib --without-ca-bundle'},
+                'configopts': ['--with-zlib', '--without-ca-bundle'],
+            },
+            {
+                'descr': "sysroot, CA bundle already in preconfigopts: left alone",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': True,
+                'ec_params': {'preconfigopts': 'CONFIGURE_EXTRA="--with-ca-bundle=/etc/ssl/cert.pem" '},
+                'configopts': ['--with-zlib'],
+            },
+            {
+                'descr': "sysroot, ca_bundle_sysroot = False: no CA bundle option",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': True,
+                'ec_params': {'ca_bundle_sysroot': False},
+                'configopts': ['--with-zlib'],
+            },
+            {
+                'descr': "sysroot, ca_bundle_sysroot set to custom path: custom CA bundle is used",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': True,
+                'ec_params': {'ca_bundle_sysroot': custom_bundle},
+                'configopts': ['--with-zlib', f'--with-ca-bundle={custom_bundle}'],
+            },
+            {
+                'descr': "sysroot, ca_bundle_sysroot set to relative path: error",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': True,
+                'ec_params': {'ca_bundle_sysroot': 'custom-ca.crt'},
+                'error': invalid_bundle_error,
+            },
+            {
+                'descr': "sysroot, ca_bundle_sysroot set to non-existing path: error",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': True,
+                'ec_params': {'ca_bundle_sysroot': os.path.join(self.tmpdir, 'nosuchfile.crt')},
+                'error': invalid_bundle_error,
+            },
+        ]
 
-        write_file(sysroot_bundle, '')
-        curl_inst.add_sysroot_ca_bundle(sysroot)
-        self.assertEqual(curl_inst.cfg['configopts'].split(), ['--with-zlib', f'--with-ca-bundle={sysroot_bundle}'])
+        for idx, test_case in enumerate(test_cases):
+            with self.subTest(test_case['descr']):
+                update_build_option('sysroot', test_case['sysroot'])
 
-        # CA location specified in configopts or preconfigopts is left alone
-        for key, opts in (('configopts', '--with-ca-path=/etc/ssl/certs'), ('preconfigopts', '--without-ca-bundle')):
-            curl_inst.cfg['configopts'] = ''
-            curl_inst.cfg['preconfigopts'] = ''
-            curl_inst.cfg[key] = opts
-            curl_inst.add_sysroot_ca_bundle(sysroot)
-            self.assertNotIn('--with-ca-bundle=', curl_inst.cfg['configopts'])
-        curl_inst.cfg['preconfigopts'] = ''
+                if test_case['bundle_in_sysroot']:
+                    write_file(sysroot_bundle, '')
+                else:
+                    remove_file(sysroot_bundle)
 
-        curl_inst.cfg['configopts'] = ''
-        curl_inst.cfg['ca_bundle_sysroot'] = False
-        curl_inst.add_sysroot_ca_bundle(sysroot)
-        self.assertEqual(curl_inst.cfg['configopts'].split(), [])
+                ec_params = {'configopts': '--with-zlib'}
+                ec_params.update(test_case.get('ec_params', {}))
+                # use a separate easyconfig file for each test case,
+                # since process_easyconfig caches parsed easyconfigs by path
+                test_ec = os.path.join(self.tmpdir, f'case{idx}', 'cURL-8.17.0.eb')
+                write_file(test_ec, '\n'.join([ec_txt] + [f'{key} = {val!r}' for key, val in ec_params.items()]))
 
-        curl_inst.cfg['ca_bundle_sysroot'] = other_bundle
-        curl_inst.add_sysroot_ca_bundle(sysroot)
-        self.assertEqual(curl_inst.cfg['configopts'].split(), [f'--with-ca-bundle={other_bundle}'])
+                curl_inst = get_easyblock_instance(process_easyconfig(test_ec)[0])
+                self.assertTrue(isinstance(curl_inst, EB_cURL))
 
-        for ca_bundle in ('ca.crt', os.path.join(self.tmpdir, 'nosuchfile.crt')):
-            curl_inst.cfg['configopts'] = ''
-            curl_inst.cfg['ca_bundle_sysroot'] = ca_bundle
-            self.assertRaisesRegex(EasyBuildError, "must be an absolute path to an existing file",
-                                   curl_inst.add_sysroot_ca_bundle, sysroot)
+                # mock configure step of parent class, so ./configure is not actually run
+                self.mock_stderr(True)
+                with mock.patch.object(ConfigureMake, 'configure_step') as parent_configure_step:
+                    if 'error' in test_case:
+                        with self.assertRaisesRegex(EasyBuildError, test_case['error']):
+                            curl_inst.configure_step()
+                    else:
+                        curl_inst.configure_step()
+                stderr = self.get_stderr()
+                self.mock_stderr(False)
+
+                if 'error' in test_case:
+                    parent_configure_step.assert_not_called()
+                else:
+                    parent_configure_step.assert_called_once()
+                    self.assertEqual(curl_inst.cfg['configopts'].split(), test_case['configopts'])
+
+                if test_case.get('warning'):
+                    self.assertIn(test_case['warning'], stderr)
+                else:
+                    self.assertNotIn(missing_bundle_warning, stderr)
 
 
 def suite(loader):
