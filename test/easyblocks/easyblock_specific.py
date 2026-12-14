@@ -1041,15 +1041,14 @@ class EasyBlockSpecificTest(TestCase):
                 self.assertTrue(isinstance(curl_inst, EB_cURL))
 
                 # mock configure step of parent class, so ./configure is not actually run
-                self.mock_stderr(True)
-                with mock.patch.object(ConfigureMake, 'configure_step') as parent_configure_step:
-                    if 'error' in test_case:
-                        with self.assertRaisesRegex(EasyBuildError, test_case['error']):
+                with self.mocked_stderr() as stderr_buf:
+                    with mock.patch.object(ConfigureMake, 'configure_step') as parent_configure_step:
+                        if 'error' in test_case:
+                            with self.assertRaisesRegex(EasyBuildError, test_case['error']):
+                                curl_inst.configure_step()
+                        else:
                             curl_inst.configure_step()
-                    else:
-                        curl_inst.configure_step()
-                stderr = self.get_stderr()
-                self.mock_stderr(False)
+                    stderr = stderr_buf.getvalue()
 
                 if 'error' in test_case:
                     parent_configure_step.assert_not_called()
