@@ -75,14 +75,17 @@ class EB_cURL(ConfigureMake):
         """
         ca_bundle = self.cfg['ca_bundle_sysroot']
 
+        # don't add --with-ca-bundle to configopts
         if ca_bundle is False:
             self.log.info("ca_bundle_sysroot is False, not adding a CA bundle option for cURL")
             return
 
+        # don't add --with-ca-bundle to configopts, a related option is already present there
         if is_ca_location_already_defined(self.cfg['preconfigopts'] + ' ' + self.cfg['configopts']):
             self.log.info("CA bundle or CA path already specified in (pre)configopts, not overriding it")
             return
 
+        # Resolve ca_bundle to the default location
         if ca_bundle is None:
             ca_bundle = os.path.join(sysroot, 'etc', 'ssl', 'certs', 'ca-certificates.crt')
             if not os.path.isfile(ca_bundle):
@@ -93,5 +96,6 @@ class EB_cURL(ConfigureMake):
             raise EasyBuildError("ca_bundle_sysroot must be an absolute path to an existing file, found: %s",
                                  ca_bundle)
 
+        # If we reached this point: actually add the --with-ca-bundle configure option with current value of ca_bundle
         self.log.info("Configuring cURL to use CA bundle %s", ca_bundle)
         self.cfg.update('configopts', f'--with-ca-bundle={ca_bundle}')
