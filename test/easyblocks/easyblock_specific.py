@@ -35,7 +35,7 @@ import sys
 import tempfile
 import textwrap
 from pathlib import Path
-from unittest import TestLoader, TextTestRunner
+from unittest import TestLoader, TextTestRunner, mock
 from test.easyblocks.module import cleanup
 
 import easybuild.tools.options as eboptions
@@ -48,6 +48,7 @@ import easybuild.easyblocks.p.pytorch as pytorch
 from easybuild.base.testing import TestCase
 from easybuild.easyblocks.curl import EB_cURL, is_ca_location_already_defined
 from easybuild.easyblocks.generic.cmakemake import det_cmake_version
+from easybuild.easyblocks.generic.configuremake import ConfigureMake
 from easybuild.easyblocks.generic.toolchain import Toolchain
 from easybuild.easyblocks.tensorflow import det_binutils_bin_path
 from easybuild.framework.easyblock import EasyBlock, get_easyblock_instance
@@ -944,6 +945,7 @@ class EasyBlockSpecificTest(TestCase):
         ]))
         curl_inst = get_easyblock_instance(process_easyconfig(test_ec_path)[0])
         self.assertTrue(isinstance(curl_inst, EB_cURL))
+        self.assertIs(curl_inst.cfg['ca_bundle_sysroot'], True)
 
         # no CA bundle in sysroot: warning, no extra configure option
         self.mock_stderr(True)
@@ -975,11 +977,28 @@ class EasyBlockSpecificTest(TestCase):
         curl_inst.add_sysroot_ca_bundle(sysroot)
         self.assertEqual(curl_inst.cfg['configopts'].split(), [f'--with-ca-bundle={other_bundle}'])
 
-        for ca_bundle in ('ca.crt', os.path.join(self.tmpdir, 'nosuchfile.crt')):
+        for ca_bundle in ('ca.crt', os.path.join(self.tmpdir, 'nosuchfile.crt'), None, 1, ''):
             curl_inst.cfg['configopts'] = ''
             curl_inst.cfg['ca_bundle_sysroot'] = ca_bundle
-            self.assertRaisesRegex(EasyBuildError, "must be an absolute path to an existing file",
+            self.assertRaisesRegex(EasyBuildError, "must be True, False or an absolute path to an existing file",
                                    curl_inst.add_sysroot_ca_bundle, sysroot)
+
+        # configure_step adds a CA bundle only when the sysroot build option is set
+        orig_sysroot = config.update_build_option('sysroot', None)
+        try:
+            with mock.patch.object(ConfigureMake, 'configure_step', return_value=None):
+                curl_inst.cfg['configopts'] = '--with-zlib'
+                curl_inst.cfg['ca_bundle_sysroot'] = True
+                curl_inst.configure_step()
+                self.assertEqual(curl_inst.cfg['configopts'].split(), ['--with-zlib'])
+
+                config.update_build_option('sysroot', sysroot)
+                curl_inst.cfg['configopts'] = '--with-zlib'
+                curl_inst.configure_step()
+                self.assertEqual(curl_inst.cfg['configopts'].split(),
+                                 ['--with-zlib', f'--with-ca-bundle={sysroot_bundle}'])
+        finally:
+            config.update_build_option('sysroot', orig_sysroot)
 
 
 def suite(loader):

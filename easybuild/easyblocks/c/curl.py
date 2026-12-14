@@ -52,11 +52,11 @@ class EB_cURL(ConfigureMake):
         """Custom easyconfig parameters for cURL."""
         extra_vars = ConfigureMake.extra_options(extra_vars)
         extra_vars.update({
-            'ca_bundle_sysroot': [None, "CA bundle to configure cURL with when EasyBuild is configured to use "
-                                        "a sysroot: None uses <sysroot>/etc/ssl/certs/ca-certificates.crt, "
-                                        "an absolute path uses that file, False adds no CA bundle option. "
-                                        "Not used without sysroot, or when (pre)configopts already contain "
-                                        "--with-ca-bundle or --with-ca-path", CUSTOM],
+            'ca_bundle_sysroot': [True, "CA bundle to configure cURL with when EasyBuild is configured to use "
+                                        "a sysroot: True uses <sysroot>/etc/ssl/certs/ca-certificates.crt "
+                                        "if it exists, an absolute path uses that file, False adds no CA bundle "
+                                        "option. Not used without sysroot, or when (pre)configopts already contain "
+                                        "--with-ca-bundle, --with-ca-path or their --without-* forms", CUSTOM],
         })
         return extra_vars
 
@@ -86,15 +86,15 @@ class EB_cURL(ConfigureMake):
             return
 
         # Resolve ca_bundle to the default location
-        if ca_bundle is None:
+        if ca_bundle is True:
             ca_bundle = os.path.join(sysroot, 'etc', 'ssl', 'certs', 'ca-certificates.crt')
             if not os.path.isfile(ca_bundle):
                 print_warning(f"CA bundle {ca_bundle} not found in sysroot {sysroot}, "
                               "so cURL will use the CA bundle that configure finds on the build host", log=self.log)
                 return
-        elif not (os.path.isabs(ca_bundle) and os.path.isfile(ca_bundle)):
-            raise EasyBuildError("ca_bundle_sysroot must be an absolute path to an existing file, found: %s",
-                                 ca_bundle)
+        elif not (isinstance(ca_bundle, str) and os.path.isabs(ca_bundle) and os.path.isfile(ca_bundle)):
+            raise EasyBuildError("ca_bundle_sysroot must be True, False or an absolute path to an existing file, "
+                                 "found: %s", ca_bundle)
 
         # If we reached this point: actually add the --with-ca-bundle configure option with current value of ca_bundle
         self.log.info("Configuring cURL to use CA bundle %s", ca_bundle)
