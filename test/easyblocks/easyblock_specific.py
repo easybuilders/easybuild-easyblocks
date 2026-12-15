@@ -949,14 +949,14 @@ class EasyBlockSpecificTest(TestCase):
 
         # no CA bundle in sysroot: warning, no extra configure option
         self.mock_stderr(True)
-        curl_inst.add_sysroot_ca_bundle(sysroot)
+        curl_inst._add_sysroot_ca_bundle(sysroot)
         stderr = self.get_stderr()
         self.mock_stderr(False)
         self.assertIn(f"CA bundle {sysroot_bundle} not found in sysroot", stderr)
         self.assertEqual(curl_inst.cfg['configopts'].split(), ['--with-zlib'])
 
         write_file(sysroot_bundle, '')
-        curl_inst.add_sysroot_ca_bundle(sysroot)
+        curl_inst._add_sysroot_ca_bundle(sysroot)
         self.assertEqual(curl_inst.cfg['configopts'].split(), ['--with-zlib', f'--with-ca-bundle={sysroot_bundle}'])
 
         # CA location specified in configopts or preconfigopts is left alone
@@ -964,24 +964,24 @@ class EasyBlockSpecificTest(TestCase):
             curl_inst.cfg['configopts'] = ''
             curl_inst.cfg['preconfigopts'] = ''
             curl_inst.cfg[key] = opts
-            curl_inst.add_sysroot_ca_bundle(sysroot)
+            curl_inst._add_sysroot_ca_bundle(sysroot)
             self.assertNotIn('--with-ca-bundle=', curl_inst.cfg['configopts'])
         curl_inst.cfg['preconfigopts'] = ''
 
         curl_inst.cfg['configopts'] = ''
         curl_inst.cfg['ca_bundle_sysroot'] = False
-        curl_inst.add_sysroot_ca_bundle(sysroot)
+        curl_inst._add_sysroot_ca_bundle(sysroot)
         self.assertEqual(curl_inst.cfg['configopts'].split(), [])
 
         curl_inst.cfg['ca_bundle_sysroot'] = other_bundle
-        curl_inst.add_sysroot_ca_bundle(sysroot)
+        curl_inst._add_sysroot_ca_bundle(sysroot)
         self.assertEqual(curl_inst.cfg['configopts'].split(), [f'--with-ca-bundle={other_bundle}'])
 
         for ca_bundle in ('ca.crt', os.path.join(self.tmpdir, 'nosuchfile.crt'), None, 1, ''):
             curl_inst.cfg['configopts'] = ''
             curl_inst.cfg['ca_bundle_sysroot'] = ca_bundle
             self.assertRaisesRegex(EasyBuildError, "must be True, False or an absolute path to an existing file",
-                                   curl_inst.add_sysroot_ca_bundle, sysroot)
+                                   curl_inst._add_sysroot_ca_bundle, sysroot)
 
         # configure_step adds a CA bundle only when the sysroot build option is set
         orig_sysroot = config.update_build_option('sysroot', None)

@@ -64,11 +64,11 @@ class EB_cURL(ConfigureMake):
         """Configure cURL, using the CA bundle from the sysroot when EasyBuild is configured to use one."""
         sysroot = build_option('sysroot')
         if sysroot:
-            self.add_sysroot_ca_bundle(sysroot)
+            self._add_sysroot_ca_bundle(sysroot)
 
         return super().configure_step(*args, **kwargs)
 
-    def add_sysroot_ca_bundle(self, sysroot):
+    def _add_sysroot_ca_bundle(self, sysroot):
         """
         Add --with-ca-bundle to configopts, so cURL uses the CA bundle from the sysroot
         rather than the one configure finds on the build host.
