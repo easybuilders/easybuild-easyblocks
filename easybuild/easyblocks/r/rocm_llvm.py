@@ -34,9 +34,21 @@ from tempfile import mkdtemp
 
 from easybuild.tools import LooseVersion
 from easybuild.easyblocks.llvm import EB_LLVM, BUILD_TARGET_AMDGPU
-from easybuild.tools.filetools import apply_regex_substitutions, remove_dir, which, copy_file
+from easybuild.tools.filetools import apply_regex_substitutions, remove_dir, which, copy_file, write_file
 from easybuild.tools.build_log import EasyBuildError
 from easybuild.tools.config import build_option
+from easybuild.tools.run import run_shell_cmd
+
+
+# Minimal OpenMP offload program; without system headers, so it only depends on the installed compiler and runtimes
+OFFLOAD_MINIMAL_C_EXAMPLE = """
+int main(void) {
+    int sum = 0;
+    #pragma omp target teams distribute parallel for reduction(+:sum) map(tofrom: sum)
+    for (int i = 0; i < 1000; i++) sum += i;
+    return sum != 499500;
+}
+"""
 
 
 class EB_ROCm_minus_LLVM(EB_LLVM):
@@ -47,6 +59,8 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
         super().__init__(*args, **kwargs)
         # Path where the CMakeLists.txt of the 'amdllvm' tool is copied to
         self.amdllvm_cmakelists_copy_path = None
+        # Whether the build targets (incl. GPU offload targets) were determined already
+        self.build_targets_configured = False
 
     def _configure_general_build(self):
         super(EB_ROCm_minus_LLVM, self)._configure_general_build()
@@ -142,3 +156,59 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
             'LIBOMPTARGET_FORCE_DLOPEN_LIBHSA': 'OFF',
         })
         self._configure_general_build()
+
+    def _configure_build_targets(self):
+        """
+        Determine the build targets; the NVPTX target is only built for ROCm-LLVM if explicitly requested.
+
+        AMD does not build or test NVPTX offloading in its LLVM fork, so do not enable it just because
+        CUDA compute capabilities are configured for the site. Set build_target_nvptx to True to enable it.
+        """
+        if self.cfg['build_target_nvptx'] is None:
+            self.log.info("NVPTX target not explicitly requested via 'build_target_nvptx', disabling it for ROCm-LLVM")
+            self.cfg['build_target_nvptx'] = False
+        super()._configure_build_targets()
+        self.build_targets_configured = True
+
+    def _sanity_check_offload_compile(self):
+        """
+        Compile and link a minimal OpenMP offload program for each offload target that was built.
+
+        Checking for the presence of the device runtime is not sufficient: it may not link (as with NVPTX in the
+        LLVM 19 based ROCm-LLVM). The program is not run, as build hosts usually do not have a matching GPU.
+        """
+        offload_archs = []
+        if self.amdgpu_target_cond:
+            offload_archs.extend(self.amd_gfx[:1])
+        if self.nvptx_target_cond and self.cuda_cc:
+            # compiling for NVPTX requires ptxas and nvlink from the CUDA toolkit, which is not a dependency
+            if which('ptxas') and which('nvlink'):
+                offload_archs.append('sm_' + self.cuda_cc[0])
+            else:
+                self.log.info("Skipping NVPTX offload compile check, ptxas and/or nvlink not found")
+
+        if not offload_archs:
+            return
+
+        tmpdir = mkdtemp()
+        write_file(os.path.join(tmpdir, 'offload.c'), OFFLOAD_MINIMAL_C_EXAMPLE)
+        for offload_arch in offload_archs:
+            cmd = f"cd {tmpdir} && clang -fopenmp --offload-arch={offload_arch} offload.c -o offload_{offload_arch}"
+            res = run_shell_cmd(cmd, fail_on_error=False)
+            if res.exit_code != 0:
+                raise EasyBuildError("Failed to compile an OpenMP offload program for %s: %s",
+                                     offload_arch, res.output)
+            self.log.info("OpenMP offload compile check for %s passed", offload_arch)
+
+    def sanity_check_step(self, *args, **kwargs):
+        """Sanity check of the LLVM easyblock, and an OpenMP offload compile check if offloading was built."""
+        if not self.build_targets_configured:
+            # when running with --module-only or --sanity-check-only the configure step was skipped,
+            # and the LLVM easyblock assumes that no GPU targets were built
+            self._configure_build_targets()
+
+        if self.cfg['build_openmp'] and self.cfg['build_openmp_offload']:
+            self.sanity_check_load_module(extra_modules=kwargs.get('extra_modules'))
+            self._sanity_check_offload_compile()
+
+        return super().sanity_check_step(*args, **kwargs)
