@@ -940,7 +940,7 @@ class EasyBlockSpecificTest(TestCase):
             "toolchain = SYSTEM",
         ])
         missing_bundle_warning = f"CA bundle {sysroot_bundle} not found in sysroot"
-        invalid_bundle_error = "ca_bundle_sysroot must be an absolute path to an existing file"
+        invalid_bundle_error = "ca_bundle_sysroot must be True, False or an absolute path to an existing file"
 
         # Each test case specifies:
         # - sysroot: value for sysroot build option
@@ -999,6 +999,13 @@ class EasyBlockSpecificTest(TestCase):
                 'configopts': ['--with-zlib'],
             },
             {
+                'descr': "sysroot, ca_bundle_sysroot = True: CA bundle from sysroot is used",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': True,
+                'ec_params': {'ca_bundle_sysroot': True},
+                'configopts': ['--with-zlib', f'--with-ca-bundle={sysroot_bundle}'],
+            },
+            {
                 'descr': "sysroot, ca_bundle_sysroot set to custom path: custom CA bundle is used",
                 'sysroot': sysroot,
                 'bundle_in_sysroot': True,
@@ -1053,7 +1060,7 @@ class EasyBlockSpecificTest(TestCase):
 
                 # If no error is expected, check that configopts maches the expected configopts
                 # And that the parent configure step was called (after modifying the configopts)
-                if not 'error' in test_case:
+                if 'error' not in test_case:
                     self.assertEqual(curl_inst.cfg['configopts'].split(), test_case['configopts'])
                     parent_configure_step.assert_called_once()
 
