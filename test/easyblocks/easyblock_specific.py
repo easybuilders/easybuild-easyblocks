@@ -1063,6 +1063,23 @@ class EasyBlockSpecificTest(TestCase):
                 else:
                     self.assertNotIn(missing_bundle_warning, stderr)
 
+        # configure_step adds a CA bundle only when the sysroot build option is set
+        orig_sysroot = config.update_build_option('sysroot', None)
+        try:
+            with mock.patch.object(ConfigureMake, 'configure_step', return_value=None):
+                curl_inst.cfg['configopts'] = '--with-zlib'
+                curl_inst.cfg['ca_bundle_sysroot'] = True
+                curl_inst.configure_step()
+                self.assertEqual(curl_inst.cfg['configopts'].split(), ['--with-zlib'])
+
+                config.update_build_option('sysroot', sysroot)
+                curl_inst.cfg['configopts'] = '--with-zlib'
+                curl_inst.configure_step()
+                self.assertEqual(curl_inst.cfg['configopts'].split(),
+                                 ['--with-zlib', f'--with-ca-bundle={sysroot_bundle}'])
+        finally:
+            config.update_build_option('sysroot', orig_sysroot)
+
 
 def suite(loader):
     """Return all easyblock-specific tests."""
