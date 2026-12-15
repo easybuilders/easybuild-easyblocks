@@ -1052,8 +1052,10 @@ class EasyBlockSpecificTest(TestCase):
                     stderr = stderr_buf.getvalue()
 
                 # If no error is expected, check that configopts maches the expected configopts
+                # And that the parent configure step was called (after modifying the configopts)
                 if not 'error' in test_case:
                     self.assertEqual(curl_inst.cfg['configopts'].split(), test_case['configopts'])
+                    parent_configure_step.assert_called_once()
 
                 # Check for expected warning
                 if test_case.get('warning'):
