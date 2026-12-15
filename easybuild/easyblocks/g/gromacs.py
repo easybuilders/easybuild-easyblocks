@@ -351,8 +351,8 @@ class EB_GROMACS(CMakeMake):
 
                 if LooseVersion(self.version) >= LooseVersion('2020'):
                     # build Python bindings if Python is listed as a dependency
-                    # (it may also be in the environment only indirectly, e.g. via a dependency of a dependency,
-                    # in which case the build dependencies for the Python package are not necessarily available)
+                    # (but only if it's a direct dependency of the GROMACS easyconfig, otherwise on might not
+                    # have all build dependencies available to build the Python package)
                     python_root = None
                     if any(dep['name'] == 'Python' for dep in self.cfg.dependencies()):
                         python_root = get_software_root('Python')
