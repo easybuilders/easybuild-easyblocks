@@ -1,5 +1,5 @@
 ##
-# Copyright 2009-2024 Ghent University
+# Copyright 2009-2026 Ghent University
 #
 # This file is part of EasyBuild,
 # originally created by the HPC team of Ghent University (http://ugent.be/hpc/en),
@@ -33,16 +33,18 @@ EasyBuild support for building and installing R packages, implemented as an easy
 @author: Balazs Hajgato (Vrije Universiteit Brussel)
 """
 import os
+import pathlib
 import re
 
+import easybuild.tools.environment as env
 from easybuild.easyblocks.r import EXTS_FILTER_R_PACKAGES, EB_R
 from easybuild.easyblocks.generic.configuremake import check_config_guess, obtain_config_guess
 from easybuild.framework.easyconfig import CUSTOM
 from easybuild.framework.extensioneasyblock import ExtensionEasyBlock
-from easybuild.tools.build_log import EasyBuildError
+from easybuild.tools.build_log import EasyBuildError, print_warning
 from easybuild.tools.environment import setvar
 from easybuild.tools.filetools import mkdir, copy_file
-from easybuild.tools.run import run_cmd, parse_log_for_error
+from easybuild.tools.run import run_shell_cmd
 
 
 def make_R_install_option(opt, values, cmdline=False):
@@ -51,16 +53,11 @@ def make_R_install_option(opt, values, cmdline=False):
     """
     txt = ""
     if values:
+        values_str = " ".join(values)
         if cmdline:
-            txt = " --%s=\"%s" % (opt, values[0])
+            txt = f' --{opt}="{values_str}"'
         else:
-            txt = "%s=c(\"%s" % (opt, values[0])
-        for i in values[1:]:
-            txt += " %s" % i
-        if cmdline:
-            txt += "\""
-        else:
-            txt += "\")"
+            txt = f'{opt}=c("{values_str}")'
     return txt
 
 
@@ -80,14 +77,20 @@ class RPackage(ExtensionEasyBlock):
         return extra_vars
 
     def __init__(self, *args, **kwargs):
-        """Initliaze RPackage-specific class variables."""
+        """Initialize RPackage-specific class variables."""
 
-        super(RPackage, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
         self.configurevars = []
         self.configureargs = []
         self.ext_src = None
         self._required_deps = None
+
+        Renviron = pathlib.Path.home() / '.Renviron'
+        if Renviron.exists():
+            msg = f".Renviron file detected ({Renviron}). This file may impact the building of R packages. "
+            msg += "If you did not expect this file to exist then you should remove it."
+            print_warning(msg)
 
     def make_r_cmd(self, prefix=None):
         """Create a command to run in R to install an R package."""
@@ -123,17 +126,9 @@ class RPackage(ExtensionEasyBlock):
 
     def make_cmdline_cmd(self, prefix=None):
         """Create a command line to install an R package."""
-        confvars = ""
-        if self.configurevars:
-            confvars = make_R_install_option("configure-vars", self.configurevars, cmdline=True)
-        confargs = ""
-        if self.configureargs:
-            confargs = make_R_install_option("configure-args", self.configureargs, cmdline=True)
-
-        if prefix:
-            prefix = '--library=%s' % prefix
-        else:
-            prefix = ''
+        confvars = make_R_install_option("configure-vars", self.configurevars, cmdline=True)
+        confargs = make_R_install_option("configure-args", self.configureargs, cmdline=True)
+        prefix = make_R_install_option("library", [prefix], cmdline=True)
 
         loc = self.start_dir
         if loc is None:
@@ -166,29 +161,43 @@ class RPackage(ExtensionEasyBlock):
         """No separate build step for R packages."""
         pass
 
+    def set_R_user_vars(self):
+        """Set R user environment variables to avoid writes to home directory."""
+        # set $R_LIBS_USER to non-existing path in build directory,
+        # to avoid picking up on R packages installed in home directory of current user
+        # (from ~/R/x86_64-pc-linux-gnu-library/<version>)
+        setvar('R_LIBS_USER', os.path.join(self.builddir, 'r_libs'))
+        # Avoid writes to $HOME via $XDG_CACHE_HOME, $R_USER_DATA_DIR etc
+        r_home = os.path.join(self.builddir, 'R_home')
+        for i in ('CACHE', 'CONFIG', 'DATA'):
+            path = os.path.join(r_home, i.lower())
+            env.setvar(f'XDG_{i}_HOME', path)
+            env.setvar(f'R_USER_{i}_DIR', path)
+
     def install_R_package(self, cmd, inp=None):
         """Install R package as specified, and check for errors."""
-
-        output, _ = run_cmd(cmd, log_all=True, simple=False, inp=inp, regexp=False)
-        self.check_install_output(output)
+        self.set_R_user_vars()
+        res = run_shell_cmd(cmd, stdin=inp)
+        self.check_install_output(res.output)
 
     def check_install_output(self, output):
         """
         Check output of installation command, and clean up installation if needed.
         """
-        errors = parse_log_for_error(output, regExp="^ERROR:")
+        errors = re.findall(r"^ERROR:.*", output, flags=re.I | re.M)
+
         if errors:
-            self.handle_installation_errors()
+            self.log.info(f"R package {self.name} failed with error:\n" + '\n'.join(errors))
             cmd = "R -q --no-save"
             stdin = """
             remove.library(%s)
             """ % self.name
             # remove package if errors were detected
             # it's possible that some of the dependencies failed, but the package itself was installed
-            run_cmd(cmd, log_all=False, log_ok=False, simple=False, inp=stdin, regexp=False)
-            raise EasyBuildError("Errors detected during installation of R package %s!", self.name)
+            run_shell_cmd(cmd, fail_on_error=False, stdin=stdin)
+            raise EasyBuildError(f"Errors detected during installation of R package {self.name}!")
         else:
-            self.log.debug("R package %s installed succesfully", self.name)
+            self.log.info(f"R package {self.name} installed succesfully")
 
     def update_config_guess(self, path):
         """Update any config.guess found in specified directory"""
@@ -216,12 +225,12 @@ class RPackage(ExtensionEasyBlock):
 
         if self._required_deps is None:
             if self.src:
-                cmd = "tar --wildcards --extract --file %s --to-stdout '*/DESCRIPTION'" % self.src
-                out, _ = run_cmd(cmd, simple=False, trace=False)
+                cmd = "tar --wildcards --extract --file %s --to-stdout '*DESCRIPTION'" % self.src
+                res = run_shell_cmd(cmd, hidden=True)
 
                 # lines that start with whitespace are merged with line above
                 lines = []
-                for line in out.splitlines():
+                for line in res.output.splitlines():
                     if line and line[0] in (' ', '\t'):
                         lines[-1] = lines[-1] + line
                     else:
@@ -254,7 +263,9 @@ class RPackage(ExtensionEasyBlock):
                         dep_names = [x.split('(')[0].strip() for x in line.split(':', 1)[1].split(',')]
                         deps.extend([d for d in dep_names if d not in ('', 'R', self.name)])
 
-                self._required_deps = deps_map.get(self.name, [])
+                # 'modulename' denotes the actual R package name when it differs from the extension name.
+                pkg_name = self.options.get('modulename') or self.name
+                self._required_deps = deps_map.get(pkg_name, [])
                 self.log.info("Required dependencies for %s: %s", self.name, self._required_deps)
             else:
                 # no source => no required dependencies assumed
@@ -269,16 +280,12 @@ class RPackage(ExtensionEasyBlock):
         :return: Shell command to run + string to pass to stdin.
         """
 
-        # set $R_LIBS_USER to non-existing path in build directory,
-        # to avoid picking up on R packages installed in home directory of current user
-        # (from ~/R/x86_64-pc-linux-gnu-library/<version>)
-        setvar('R_LIBS_USER', os.path.join(self.builddir, 'r_libs'))
-
+        self.set_R_user_vars()
         # determine location
         if isinstance(self.master, EB_R):
             # extension is being installed as part of an R installation/module
-            (out, _) = run_cmd("R RHOME", log_all=True, simple=False, trace=False)
-            rhome = out.strip()
+            res = run_shell_cmd("R RHOME", hidden=True)
+            rhome = res.output.strip()
             lib_install_prefix = os.path.join(rhome, 'library')
         else:
             # extension is being installed in a separate installation prefix
@@ -286,7 +293,7 @@ class RPackage(ExtensionEasyBlock):
             mkdir(lib_install_prefix, parents=True)
 
         if self.src:
-            super(RPackage, self).run(unpack_src=True)
+            super().install_extension(unpack_src=True)
             self.ext_src = self.src
             self.update_config_guess(self.ext_dir)
             self.log.debug("Installing R package %s version %s." % (self.name, self.version))
@@ -299,19 +306,21 @@ class RPackage(ExtensionEasyBlock):
 
         return cmd, stdin
 
-    def run(self):
+    def install_extension(self):
         """
         Install R package as an extension.
         """
         cmd, stdin = self.prepare_r_ext_install()
         self.install_R_package(cmd, inp=stdin)
 
-    def run_async(self):
+    def install_extension_async(self, thread_pool):
         """
         Start installation of R package as an extension asynchronously.
         """
         cmd, stdin = self.prepare_r_ext_install()
-        self.async_cmd_start(cmd, inp=stdin)
+        task_id = f'ext_{self.name}_{self.version}'
+        return thread_pool.submit(run_shell_cmd, cmd, stdin=stdin, asynchronous=True, env=os.environ.copy(),
+                                  fail_on_error=False, task_id=task_id, work_dir=os.getcwd())
 
     def async_cmd_check(self):
         """
@@ -321,20 +330,20 @@ class RPackage(ExtensionEasyBlock):
 
         :return: True if command completed, False otherwise
         """
-        done = super(RPackage, self).async_cmd_check()
-        if done:
-            self.check_install_output(self.async_cmd_output)
+        res = super().async_cmd_check()
+        if res:
+            self.check_install_output(res.output)
 
-        return done
+        return res
 
     def sanity_check_step(self, *args, **kwargs):
         """
         Custom sanity check for R packages
         """
-        return super(RPackage, self).sanity_check_step(EXTS_FILTER_R_PACKAGES, *args, **kwargs)
+        return super().sanity_check_step(EXTS_FILTER_R_PACKAGES, *args, **kwargs)
 
-    def make_module_extra(self):
+    def make_module_extra(self, *args, **kwargs):
         """Add install path to R_LIBS_SITE"""
         # prepend R_LIBS_SITE with install path
         extra = self.module_generator.prepend_paths("R_LIBS_SITE", [self.cfg['exts_subdir']])
-        return super(RPackage, self).make_module_extra(extra)
+        return super().make_module_extra(*args, **kwargs) + extra
