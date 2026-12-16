@@ -67,7 +67,9 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
         # Only set LLVM_EXTERNAL_PROJECTS if openmp/offload are NOT in runtimes
         # When openmp/offload are present, the runtimes/CMakeLists.txt adds device-libs automatically
         # For older versions without openmp/offload, we need to explicitly add device-libs
-        if 'openmp' not in self.final_runtimes and 'offload' not in self.final_runtimes:
+        # (before LLVM 22, device-libs always have to be added explicitly)
+        no_omp_runtimes = 'openmp' not in self.final_runtimes and 'offload' not in self.final_runtimes
+        if LooseVersion(self.version) < LooseVersion('22') or no_omp_runtimes:
             cmake_opts['LLVM_EXTERNAL_PROJECTS'] = '"device-libs"'
             cmake_opts['LLVM_EXTERNAL_DEVICE_LIBS_SOURCE_DIR'] = os.path.join(self.llvm_src_dir, 'amd', 'device-libs')
 
@@ -97,7 +99,7 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
             self.runtimes_cmake_args['AMDDeviceLibs_DIR'] = amddevicelibs_dir
             # Also set for the amdgcn-amd-amdhsa per-target runtime
             self._cmakeopts['RUNTIMES_amdgcn-amd-amdhsa_AMDDeviceLibs_DIR'] = amddevicelibs_dir
-            self._cmakeopts.update(cmake_opts)
+        self._cmakeopts.update(cmake_opts)
 
         amd_gfx_list = build_option('amdgcn_capabilities', default=[])
         if not amd_gfx_list and 'amdgcn_capabilities' in self.cfg:
