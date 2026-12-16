@@ -25,7 +25,7 @@
 """
 EasyBuild support for building and installing cURL, implemented as an easyblock
 
-@author: Rohit Goswami
+@author: Rohit Goswami (SURF)
 """
 import os
 import re
@@ -34,14 +34,6 @@ from easybuild.easyblocks.generic.configuremake import ConfigureMake
 from easybuild.framework.easyconfig import CUSTOM
 from easybuild.tools.build_log import EasyBuildError, print_warning
 from easybuild.tools.config import build_option
-
-
-def is_ca_location_already_defined(opts):
-    """
-    Check whether the given configure options already select a CA bundle or CA path for cURL,
-    via --with-ca-bundle, --with-ca-path, or their --without-* counterparts.
-    """
-    return bool(re.search(r'--with(out)?-ca-(bundle|path)\b', opts))
 
 
 class EB_cURL(ConfigureMake):
@@ -81,7 +73,8 @@ class EB_cURL(ConfigureMake):
             return
 
         # don't add --with-ca-bundle to configopts, a related option is already present there
-        if is_ca_location_already_defined(self.cfg['preconfigopts'] + ' ' + self.cfg['configopts']):
+        opts = self.cfg['preconfigopts'] + ' ' + self.cfg['configopts']
+        if re.search(r'--with(out)?-ca-(bundle|path)\b', opts):
             self.log.info("CA bundle or CA path already specified in (pre)configopts, not overriding it")
             return
 
