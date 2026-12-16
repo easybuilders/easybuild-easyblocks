@@ -479,18 +479,17 @@ class EB_GAMESS_minus_US(EasyBlock):
                 except OSError as err:
                     raise EasyBuildError("Failed to copy test '%s' to %s: %s", exam, self.testdir, err)
 
-            test_env_vars.append(f"SCR={self.testdir}")
-
             # run target exam<id> tests, dump output to exam<id>.log
             rungms = os.path.join(self.installdir, 'rungms')
             for exam, exam_file in target_tests:
-                rungms_prefix = ' && '.join(test_env_vars)
+                # Use a separate scratch directory since rungms may remove it after execution.
+                scratch_dir = tempfile.mkdtemp(prefix=f"{exam}-", dir=self.testdir)
+                rungms_prefix = ' && '.join(test_env_vars + [f"SCR={scratch_dir}"])
                 test_cmd = [rungms_prefix, rungms, exam_file, self.version, test_procs, test_procs]
-                res = run_shell_cmd(' '.join(test_cmd))
+                res = run_shell_cmd(' '.join(test_cmd), hidden=True)
                 write_file(f"{exam}.log", res.output)
-
             check_cmd = os.path.join(self.installdir, 'tests', 'standard', 'checktst')
-            res = run_shell_cmd(check_cmd)
+            res = run_shell_cmd(check_cmd, hidden=True)
 
             # verify output of tests
             failed_regex = re.compile(r"^.*!!FAILED\.$", re.M)
