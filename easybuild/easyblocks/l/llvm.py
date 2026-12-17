@@ -36,6 +36,7 @@ import contextlib
 import glob
 import os
 import re
+import shlex
 import stat
 import tempfile
 
@@ -411,6 +412,143 @@ class EB_LLVM(CMakeMake):
         # consider adding them to general_opts instead.
         self._cmakeopts = {}
         self._cfgopts = list(filter(None, self.cfg.get('configopts', '').split()))
+
+        self._check_configopts()
+
+    @staticmethod
+    def _get_cmake_opt_keys(opts):
+        """
+        Return the set of CMake variable names defined with -D<KEY>=<VALUE> or -D<KEY>:<TYPE>=<VALUE>
+        in the given list of options.
+        """
+        keys = set()
+        for opt in opts:
+            match = re.match(r'^-D([^=:\s]+)(?::[A-Za-z]+)?=', opt)
+            if match:
+                keys.add(match.group(1))
+        return keys
+
+    def _get_managed_cmake_opts(self):
+        """
+        Return a dict of the CMake variables that are managed by this easyblock for the current configuration,
+        mapping each variable to a hint on how to achieve the same through the easyconfig.
+        A key ending with '*' is a prefix, matching all variables starting with it.
+        Only depends on easyconfig parameters, dependencies and the version, so can be called from __init__.
+
+        Why this is needed: see _check_configopts. Every variable listed here is set by the easyblock based on its own
+        options, and other parts of the easyblock rely on that same information. Subclasses that set additional
+        CMake variables should extend this dict (call the parent method first), see e.g. EB_ROCm_minus_LLVM.
+        """
+        version = LooseVersion(self.version)
+        managed = {}
+
+        def add(keys, hint):
+            for key in keys:
+                managed[key] = hint
+
+        add(['LLVM_ENABLE_PROJECTS', 'LLVM_ENABLE_RUNTIMES'],
+            "use the 'build_*', 'use_polly', 'build_runtimes' and 'minimal' easyconfig parameters")
+        add(['LLVM_TARGETS_TO_BUILD', 'LLVM_EXPERIMENTAL_TARGETS_TO_BUILD'],
+            "use the 'build_targets' easyconfig parameter (or --cuda-compute-capabilities/--amdgcn-capabilities)")
+        add(['CMAKE_BUILD_TYPE'], "use the 'build_type' easyconfig parameter")
+        add(['CMAKE_INSTALL_PREFIX'], "the installation prefix is set by EasyBuild")
+        add(['BUILD_SHARED_LIBS', 'LLVM_BUILD_LLVM_DYLIB', 'LLVM_LINK_LLVM_DYLIB', 'LIBCXX_ENABLE_SHARED',
+             'LIBCXXABI_ENABLE_SHARED', 'LIBUNWIND_ENABLE_SHARED', 'LIBCXX_ENABLE_STATIC',
+             'LIBCXX_ENABLE_STATIC_ABI_LIBRARY', 'LIBCXXABI_ENABLE_STATIC', 'LIBUNWIND_ENABLE_STATIC',
+             'LIBCXX_ENABLE_ABI_LINKER_SCRIPT'],
+            "use the 'build_shared_libs' easyconfig parameter")
+        add(['LLVM_ENABLE_RTTI', 'LLVM_REQUIRES_RTTI'], "use the 'enable_rtti' easyconfig parameter")
+        add(['CMAKE_POSITION_INDEPENDENT_CODE'], "use the 'use_pic' easyconfig parameter")
+        add(['LLVM_ENABLE_ASSERTIONS'], "use the 'assertions' easyconfig parameter")
+
+        # Switched on/off depending on the dependencies of the easyconfig
+        dep_hint = "add or remove the corresponding dependency in the easyconfig"
+        add(['LLVM_ENABLE_ZLIB', 'LLVM_ENABLE_ZSTD', 'LLVM_ENABLE_LIBXML2', 'LLVM_ENABLE_FFI', 'FFI_INCLUDE_DIR',
+             'FFI_LIBRARY_DIR', 'LLVM_ENABLE_Z3_SOLVER', 'LLVM_Z3_INSTALL_DIR', 'LLDB_ENABLE_SWIG',
+             'LIBOMP_OMPD_GDB_SUPPORT', 'LIBOMP_USE_HWLOC', 'LIBOMP_HWLOC_INSTALL_DIR'], dep_hint)
+
+        if self.full_llvm:
+            # Forced in the 2nd and 3rd stage to get a build without GCC dependencies (checked by the sanity check)
+            add(self.remove_gcc_dependency_opts, "it is set by the 'full_llvm' easyconfig parameter")
+
+        if self.cfg['disable_werror']:
+            add(DISABLE_WERROR_OPTS, "it is set by the 'disable_werror' easyconfig parameter")
+        if self.cfg['build_lld']:
+            add(['CLANG_DEFAULT_LINKER', 'FLANG_DEFAULT_LINKER'], "it is set by the 'build_lld' easyconfig parameter")
+        if self.cfg['install_libcxx_modules'] is not None:
+            add(['LIBCXX_INSTALL_MODULES'], "use the 'install_libcxx_modules' easyconfig parameter")
+        add(['LIBCXX_INCLUDE_BENCHMARKS', 'LIBC_INCLUDE_BENCHMARKS', 'LLVM_INCLUDE_BENCHMARKS'],
+            "use the 'test_suite_include_benchmarks' easyconfig parameter")
+        add(['LLVM_LIT_ARGS'], "use the 'debug_tests', 'test_suite_timeout_single' and 'test_suite_timeout_total' "
+                               "easyconfig parameters")
+        if not self.cfg['skip_all_tests']:
+            add(['LLVM_INCLUDE_TESTS', 'LLVM_BUILD_TESTS'], "it is set unless 'skip_all_tests' is enabled")
+        if self.cfg['use_polly']:
+            add(['LLVM_POLLY_LINK_INTO_TOOLS'], "it is set by the 'use_polly' easyconfig parameter")
+
+        if self.cfg['build_openmp']:
+            openmp_hint = "use the 'build_openmp*' easyconfig parameters"
+            add(['OPENMP_ENABLE_LIBOMPTARGET', 'LIBOMP_INSTALL_ALIASES', 'LIBOMP_OMPT_SUPPORT',
+                 'OPENMP_ENABLE_OMPT_TOOLS'], openmp_hint)
+            if self.cfg['build_openmp_offload']:
+                add(['LIBOMPTARGET_OMPT_SUPPORT'], openmp_hint)
+                plugin_hint = ("it is derived from 'build_targets' (and the GPU capabilities/dependencies), "
+                               "there is no separate easyconfig parameter")
+                if version >= '19':
+                    add(['LIBOMPTARGET_PLUGINS_TO_BUILD', 'LIBOMPTARGET_DLOPEN_PLUGINS'], plugin_hint)
+                else:
+                    add(['LIBOMPTARGET_FORCE_DLOPEN_LIBHSA', 'LIBOMPTARGET_FORCE_DLOPEN_LIBCUDA'], plugin_hint)
+                if version < '20.1':
+                    add(['LIBOMPTARGET_DEVICE_ARCHITECTURES'],
+                        "it follows from --cuda-compute-capabilities/--amdgcn-capabilities")
+
+        if version >= '22':
+            # Runtime targets for the GPU device runtimes, see _configure_target_runtimes
+            gpu_hint = "the device runtime targets follow from 'build_targets' (and the GPU capabilities/dependencies)"
+            add(['LLVM_RUNTIME_TARGETS', 'RUNTIMES_%s_*' % RUNTIME_TARGET_AMDGPU,
+                 'RUNTIMES_%s_*' % RUNTIME_TARGET_NVPTX], gpu_hint)
+
+        if version < '19':
+            add(['GCC_INSTALL_PREFIX'], "the GCC installation is set by EasyBuild")
+
+        return managed
+
+    def _check_configopts(self):
+        """
+        Raise an error if 'configopts' sets CMake variables that are managed by this easyblock.
+
+        This easyblock translates its easyconfig parameters (and dependencies, build options, version, ...) into CMake
+        options, and uses the very same information in other places: which files the sanity check expects, which
+        test failures are ignored, which runtimes and offload plugins are configured, how the build stages differ...
+        CMake options in 'configopts' take precedence over the ones set by the easyblock, in every build stage, but
+        the rest of the easyblock does not know about them. The result is a build that is inconsistent with what the
+        easyblock expects.
+
+        Example: with 'build_targets' unset on an x86_64 system, the easyblock builds only the X86 backend and the
+        sanity check only looks for the files of that backend. If 'configopts' contains
+        -DLLVM_TARGETS_TO_BUILD="X86;NVPTX", the NVPTX backend is built nonetheless, but the easyblock does not know
+        about it: the NVPTX files are not covered by the sanity check, the NVPTX tests are not handled and the offload
+        setup is not enabled. The opposite also happens: a backend that the easyblock expects can be disabled, and
+        the sanity check then fails on files that were never built.
+        By using the easyconfig parameter ('build_targets') instead, all of these parts stay in sync.
+        """
+        try:
+            opts = shlex.split(self.cfg['configopts'] or '')
+        except ValueError:
+            opts = (self.cfg['configopts'] or '').split()
+
+        managed = self._get_managed_cmake_opts()
+        errors = []
+        for key in sorted(self._get_cmake_opt_keys(opts)):
+            for managed_key, hint in managed.items():
+                if key == managed_key or (managed_key.endswith('*') and key.startswith(managed_key[:-1])):
+                    errors.append(f"-D{key} in 'configopts' conflicts with the {self.__class__.__name__} easyblock, "
+                                  f"{hint}")
+                    break
+
+        if errors:
+            raise EasyBuildError("Found CMake options in 'configopts' that are managed by the easyblock:\n%s",
+                                 '\n'.join(errors), exit_code=EasyBuildExit.EASYCONFIG_ERROR)
 
     @property
     def gcc_prefix(self):
@@ -1226,10 +1364,10 @@ class EB_LLVM(CMakeMake):
     def add_cmake_opts(self):
         """Add LLVM-specific CMake options."""
         base_opts = self._cfgopts.copy()
+        user_keys = self._get_cmake_opt_keys(base_opts)
         for k, v in self._cmakeopts.items():
-            opt_start = f'-D{k}='
-            # Don't overwrite e.g. user settings
-            if not any(opt.startswith(opt_start) for opt in base_opts):
+            # Don't overwrite e.g. user settings (also when specified as -D<KEY>:<TYPE>=<VALUE>)
+            if k not in user_keys:
                 base_opts.append(f'-D{k}={v}')
         self.cfg['configopts'] = ' '.join(base_opts)
 
