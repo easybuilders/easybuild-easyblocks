@@ -18,7 +18,7 @@ class EB_Q_minus_Chem(Binary):
         super().__init__(*args, **kwargs)
         for opt in ('install_cmd', 'install_cmds', 'staged_install'):
             if self.cfg[opt]:
-                raise EasyBuildError(f"Easyconfig parameter '{opt}' is not supported for this EasyBlock.")
+                raise EasyBuildError(f"Easyconfig parameter '{opt}' is not supported by the custom easyblock for Q-Chem")
 
     def install_step(self):
         """Run qcinstall.sh from the offline package (start dir), answering its questions."""
