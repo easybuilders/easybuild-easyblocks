@@ -6,7 +6,7 @@ import os
 
 from easybuild.easyblocks.generic.binary import Binary
 from easybuild.tools.build_log import EasyBuildError
-from easybuild.tools.filetools import clean_dir, write_file
+from easybuild.tools.filetools import write_file
 from easybuild.tools.run import run_shell_cmd
 
 
@@ -22,8 +22,6 @@ class EB_Q_minus_Chem(Binary):
 
     def install_step(self):
         """Run qcinstall.sh from the offline package (start dir), answering its questions."""
-        clean_dir(self.installdir)
-
         # an existing version.txt of the same major.minor version makes the installer skip
         # license registration, which would send registration data to q-chem.com
         write_file(os.path.join(self.installdir, 'version.txt'), self.version + '\n')
