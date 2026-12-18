@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<testsuites name="pytest tests">
+  <testsuite name="pytest" errors="0" failures="1" skipped="25" tests="92" time="4.2">
+    <testcase classname="TestNestedTensorOpInfoCPU" name="test_with_sub_tests" time="4.2" file="test_nestedtensor.py">
+      <skipped type="pytest.skip" message="...">[snip]</skipped>
+      <skipped type="pytest.skip" message="...">[snip]</skipped>
+      <skipped type="pytest.skip" message="...">[snip]</skipped>
+      <failure message="...">[snip]</failure>
+    </testcase>
+  </testsuite>
+</testsuites>
