@@ -988,12 +988,14 @@ def parse_test_cases(test_suite_el: ET.Element) -> List[TestCase]:
         failed, errored, skipped = [testcase.find(tag) is not None for tag in ("failure", "error", "skipped")]
         num_reruns = len(testcase.findall("rerun"))
 
-        if skipped:
-            if failed or errored:
-                raise ValueError(f"Invalid state for testcase '{test_name}': Both skipped and failed/errored")
+        if failed:
+            state = TestState.FAILURE
+        elif errored:
+            state = TestState.ERROR
+        elif skipped:
             state = TestState.SKIPPED
         else:
-            state = TestState.FAILURE if failed else TestState.ERROR if errored else TestState.SUCCESS
+            state = TestState.SUCCESS
 
         test_cases.append(TestCase(test_name, state=state, num_reruns=num_reruns))
     return test_cases

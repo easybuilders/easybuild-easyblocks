@@ -804,7 +804,7 @@ class EasyBlockSpecificTest(TestCase):
             inductor/test_cudagraph_trees: 1 failed, 0 passed, 0 skipped, 0 errors
             jit/test_builtins: 0 failed, 1 passed, 0 skipped, 0 errors
             test_autoload: 0 failed, 1 passed, 1 skipped, 0 errors
-            test_nestedtensor: 3 failed, 2 passed, 3 skipped, 1 errors
+            test_nestedtensor: 4 failed, 2 passed, 3 skipped, 1 errors
             test_quantization: 0 failed, 12 passed, 5 skipped, 0 errors
         """).strip())
         tests = '\n'.join(sorted(f'{test.name}: {test.state.value}'
@@ -870,6 +870,7 @@ class EasyBlockSpecificTest(TestCase):
             TestNestedTensor.test_reshape_cpu_float16: skipped
             TestNestedTensor.test_reshape_cpu_float32: skipped
             TestNestedTensor.test_reshape_cpu_float64: failure
+            TestNestedTensorOpInfoCPU.test_with_sub_tests: failure
             TestNestedTensorSubclassCPU.test_linear_backward_memory_usage_cpu_float32: skipped
             TestNumericDebugger.test_quantize_pt2e_preserve_handle: success
             TestNumericDebugger.test_re_export_preserve_handle: success
@@ -901,6 +902,10 @@ class EasyBlockSpecificTest(TestCase):
         #  Some error cases
         error_log_dir = test_log_dir / 'faulty-reports'
 
+        # This may happen when there are multiple subtests and only some of them failed
+        foo = pytorch.get_test_results(error_log_dir / 'skip_and_failed')
+        self.assertEqual(foo['skip_and_failed/test_name'].summary, '1 failed, 0 passed, 0 skipped, 0 errors')
+
         self.assertRaisesRegex(ValueError, "<testsuites> or <testsuite>",
                                pytorch.get_test_results, error_log_dir / 'root')
         self.assertRaisesRegex(ValueError, "Failed to parse",
@@ -911,8 +916,6 @@ class EasyBlockSpecificTest(TestCase):
                                pytorch.get_test_results, error_log_dir / 'different_file_name')
         self.assertRaisesRegex(ValueError, "Unexpected file attribute",
                                pytorch.get_test_results, error_log_dir / 'file_attribute')
-        self.assertRaisesRegex(ValueError, "Invalid state",
-                               pytorch.get_test_results, error_log_dir / 'skip_and_failed')
         self.assertRaisesRegex(ValueError, "no test",
                                pytorch.get_test_results, error_log_dir / 'no_tests')
         self.assertRaisesRegex(ValueError, "Invalid test count",
