@@ -156,11 +156,11 @@ class EB_CUDA(Binary):
                         if not self.cfg['install_nsight_systems'] and 'nsight-systems' in name or \
                            not self.cfg['install_nsight_compute'] and 'nsight-compute' in name:
                             should_remove = True
-                        
+
                         if should_remove:
                             parent.remove(pkg)
                             packages_to_remove.append(pkg)
-                
+
                 if packages_to_remove:
                     tree.write(manifest_file, encoding='utf-8', xml_declaration=True)
                     self.log.info("Removed %s from %s", ', '.join(packages_to_remove), manifest_file)
