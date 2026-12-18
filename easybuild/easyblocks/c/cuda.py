@@ -140,7 +140,6 @@ class EB_CUDA(Binary):
         self.log.info('Attempting modify manifests in %s', manifest_dir)
         if not os.path.isdir(manifest_dir):
             self.log.info('Failed to find manifest dir')
-            print(manifest_dir)
             return
 
         for manifest_file in glob(os.path.join(manifest_dir, 'cuda*.xml')):
@@ -163,9 +162,9 @@ class EB_CUDA(Binary):
 
                 if packages_to_remove:
                     tree.write(manifest_file, encoding='utf-8', xml_declaration=True)
-                    self.log.info("Removed %s from %s", ', '.join(packages_to_remove), manifest_file)
+                    self.log.info('Removed %s from %s', ', '.join(packages_to_remove), manifest_file)
             except Exception as e:
-                self.log.warn("Could not modify manifest %s: %s", manifest_file, e)
+                self.log.warn('Could not modify manifest %s: %s', manifest_file, e)
         else:
             self.log.info('Failed to find manifest files')
 
