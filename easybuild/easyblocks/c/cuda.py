@@ -33,10 +33,12 @@ Ref: https://speakerdeck.com/ajdecon/introduction-to-the-cuda-toolkit-for-buildi
 @author: Damian Alvarez (Forschungszentrum Juelich)
 @author: Ward Poelmans (Free University of Brussels)
 @author: Robert Mijakovic (LuxProvide S.A.)
+@author: Mikael OEhman (Chalmers University of Technology)
 """
 import os
 import re
 import stat
+import xml.etree.ElementTree as ET
 from glob import glob
 
 import easybuild.tools.environment as env
@@ -71,7 +73,9 @@ class EB_CUDA(Binary):
     def extra_options():
         """Create a set of wrappers based on a list determined by the easyconfig file"""
         extra_vars = {
-            'host_compilers': [None, "Host compilers for which a wrapper will be generated", CUSTOM]
+            'host_compilers': [None, "Host compilers for which a wrapper will be generated", CUSTOM],
+            'install_nsight_systems': [False, "Install Nsight Systems", CUSTOM],
+            'install_nsight_compute': [False, "Install Nsight Compute", CUSTOM],
         }
         return Binary.extra_options(extra_vars)
 
@@ -130,6 +134,41 @@ class EB_CUDA(Binary):
         run_shell_cmd("/bin/sh " + execpath + " --noexec --nox11 --target " + self.builddir)
         self.src[0]['finalpath'] = self.builddir
 
+    def _modify_cuda_manifest(self):
+        """Remove Nsight Systems and Nsight Compute packages from the manifest if not requested"""
+        manifest_dir = os.path.join(self.builddir, 'manifests')
+        self.log.info('Attempting modify manifests in %s', manifest_dir)
+        if not os.path.isdir(manifest_dir):
+            self.log.info('Failed to find manifest dir')
+            print(manifest_dir)
+            return
+
+        for manifest_file in glob(os.path.join(manifest_dir, 'cuda*.xml')):
+            try:
+                tree = ET.parse(manifest_file)
+                root = tree.getroot()
+
+                packages_to_remove = []
+                for parent in root.iter():
+                    for pkg in list(parent.findall('package')):
+                        name = pkg.get('name', '').lower()
+                        should_remove = False
+                        if not self.cfg['install_nsight_systems'] and 'nsight-systems' in name or \
+                           not self.cfg['install_nsight_compute'] and 'nsight-compute' in name:
+                            should_remove = True
+                        
+                        if should_remove:
+                            parent.remove(pkg)
+                            packages_to_remove.append(pkg)
+                
+                if packages_to_remove:
+                    tree.write(manifest_file, encoding='utf-8', xml_declaration=True)
+                    self.log.info("Removed %s from %s", ', '.join(packages_to_remove), manifest_file)
+            except Exception as e:
+                self.log.warn("Could not modify manifest %s: %s", manifest_file, e)
+        else:
+            self.log.info('Failed to find manifest files')
+
     def install_step(self):
         """Install CUDA using Perl install script."""
 
@@ -145,6 +184,7 @@ class EB_CUDA(Binary):
             # note: samples are installed by default
             self.cfg.update('installopts', "-verbose -silent -toolkitpath=%s -toolkit" % self.installdir)
         else:
+            self._modify_cuda_manifest()
             install_interpreter = ""
             install_script = "./cuda-installer"
             # samples are installed in two places with identical copies:
