@@ -81,9 +81,14 @@ class EB_ORCA(PackedBinary, MakeCp):
 
         if not self.cfg['files_to_copy']:
             # Put installation files in standard locations
-            files_to_copy = [
-                (['auto*', 'orca*', 'otool*'], 'bin'),
-                (['*.pdf'], 'share'),
+            if LooseVersion(self.version) >= LooseVersion('7.0.0'):
+                files_to_copy = [
+                    (['auto*', 'orca*', 'otool*'], 'bin'),
+            ]
+            else:
+                files_to_copy = [
+                    (['auto*', 'orca*', 'otool*'], 'bin'),
+                    (['*.pdf'], 'share'),
             ]
 
             # Version 6 extra files
