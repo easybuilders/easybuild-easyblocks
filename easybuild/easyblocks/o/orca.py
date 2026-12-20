@@ -84,12 +84,12 @@ class EB_ORCA(PackedBinary, MakeCp):
             if LooseVersion(self.version) >= LooseVersion('7.0.0'):
                 files_to_copy = [
                     (['auto*', 'orca*', 'otool*'], 'bin'),
-            ]
+                ]
             else:
                 files_to_copy = [
                     (['auto*', 'orca*', 'otool*'], 'bin'),
                     (['*.pdf'], 'share'),
-            ]
+                ]
 
             # Version 6 extra files
             if LooseVersion(self.version) >= LooseVersion('6.1.0'):
