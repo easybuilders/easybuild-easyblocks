@@ -67,8 +67,8 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
         # - as an ExternalProject from llvm/runtimes/CMakeLists.txt, which is triggered by defining
         #   LIBOMPTARGET_EXTERNAL_PROJECT_ROCM_DEVICE_LIBS_PATH. This is used for LLVM >= 22 with openmp/offload.
         # The latter is the newer approach, so we switch to that for LLVM versions that are capable of using it
-        no_omp_runtimes = 'openmp' not in self.final_runtimes and 'offload' not in self.final_runtimes
-        device_libs_in_tree = LooseVersion(self.version) < LooseVersion('22') or no_omp_runtimes
+        omp_runtimes = 'openmp' in self.final_runtimes or 'offload' in self.final_runtimes
+        device_libs_in_tree = LooseVersion(self.version) < LooseVersion('22') or not omp_runtimes
         device_libs_src = os.path.join(self.llvm_src_dir, 'amd', 'device-libs')
         if device_libs_in_tree:
             cmake_opts['LLVM_EXTERNAL_PROJECTS'] = '"device-libs"'
@@ -76,7 +76,7 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
         else:
             cmake_opts['LIBOMPTARGET_EXTERNAL_PROJECT_ROCM_DEVICE_LIBS_PATH'] = device_libs_src
 
-        if LooseVersion(self.version) >= LooseVersion('22') and not no_omp_runtimes:
+        if LooseVersion(self.version) >= LooseVersion('22') and omp_runtimes:
             # The offload runtime builds its own copy of ROCR-Runtime (as an ExternalProject, using the unified
             # ROCr/thunk sources from rocm-systems). Both ROCm 7.2.3+ and ROCm 10.0+ use rocm-systems for this.
             # The rocm-systems sources are extracted next to the sources of this component by the Bundle
