@@ -68,8 +68,9 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
         #   LIBOMPTARGET_EXTERNAL_PROJECT_ROCM_DEVICE_LIBS_PATH. This is used for LLVM >= 22 with openmp/offload.
         # The latter is the newer approach, so we switch to that for LLVM versions that are capable of using it
         no_omp_runtimes = 'openmp' not in self.final_runtimes and 'offload' not in self.final_runtimes
+        device_libs_in_tree = LooseVersion(self.version) < LooseVersion('22') or no_omp_runtimes
         device_libs_src = os.path.join(self.llvm_src_dir, 'amd', 'device-libs')
-        if LooseVersion(self.version) < LooseVersion('22') or no_omp_runtimes:
+        if device_libs_in_tree:
             cmake_opts['LLVM_EXTERNAL_PROJECTS'] = '"device-libs"'
             cmake_opts['LLVM_EXTERNAL_DEVICE_LIBS_SOURCE_DIR'] = device_libs_src
         else:
@@ -111,8 +112,8 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
                 self._cmakeopts['LLVM_TARGETS_TO_BUILD'] += ";"
             self._cmakeopts['LLVM_TARGETS_TO_BUILD'] += 'AMDGPU'
 
-        if LooseVersion(self.version) < LooseVersion('22'):
-            # For LLVM < 22, device-libs are built in-tree, so tell the runtimes where to find them
+        if device_libs_in_tree:
+            # Device-libs are built in-tree, so tell the runtimes where to find them
             intermediate_stage_dir = self.llvm_obj_dir_stage2 if self.cfg['bootstrap'] else self.llvm_obj_dir_stage1
             self.runtimes_cmake_args['AMDDeviceLibs_DIR'] = os.path.join(
                 intermediate_stage_dir, 'tools', 'device-libs', 'lib64', 'cmake', 'AMDDeviceLibs'
