@@ -33,7 +33,7 @@ import os
 from tempfile import mkdtemp
 
 from easybuild.tools import LooseVersion
-from easybuild.easyblocks.llvm import EB_LLVM, BUILD_TARGET_AMDGPU
+from easybuild.easyblocks.llvm import EB_LLVM, BUILD_TARGET_AMDGPU, RUNTIME_TARGET_AMDGPU
 from easybuild.tools.filetools import apply_regex_substitutions, remove_dir, which, copy_file
 from easybuild.tools.build_log import EasyBuildError
 from easybuild.tools.config import build_option
@@ -64,6 +64,10 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
         for key in ['LLVM_EXTERNAL_PROJECTS', 'LLVM_EXTERNAL_DEVICE_LIBS_SOURCE_DIR',
                     'LLVM_ENABLE_PER_TARGET_RUNTIME_DIR']:
             managed[key] = pinned_hint
+        if LooseVersion(self.version) >= LooseVersion('22'):
+            # Device-side counterpart of LLVM_ENABLE_PER_TARGET_RUNTIME_DIR. Listed explicitly, so that this hint is
+            # used instead of the generic one of the RUNTIMES_<triple>_* prefix in EB_LLVM.
+            managed['RUNTIMES_%s_LLVM_ENABLE_PER_TARGET_RUNTIME_DIR' % RUNTIME_TARGET_AMDGPU] = pinned_hint
 
         # The sanity check expects the device runtime of each GFX architecture of the list
         if LooseVersion('19') <= LooseVersion(self.version) < LooseVersion('20'):

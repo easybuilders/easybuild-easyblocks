@@ -540,11 +540,13 @@ class EB_LLVM(CMakeMake):
         managed = self._get_managed_cmake_opts()
         errors = []
         for key in sorted(self._get_cmake_opt_keys(opts)):
-            for managed_key, hint in managed.items():
-                if key == managed_key or (managed_key.endswith('*') and key.startswith(managed_key[:-1])):
-                    errors.append(f"-D{key} in 'configopts' conflicts with the {self.__class__.__name__} easyblock, "
-                                  f"{hint}")
-                    break
+            # an exact match takes precedence over a prefix match, so that a more specific hint can be given
+            hint = managed.get(key)
+            if hint is None:
+                hint = next((h for k, h in managed.items() if k.endswith('*') and key.startswith(k[:-1])), None)
+            if hint is not None:
+                errors.append(f"-D{key} in 'configopts' conflicts with the {self.__class__.__name__} easyblock, "
+                              f"{hint}")
 
         if errors:
             raise EasyBuildError("Found CMake options in 'configopts' that are managed by the easyblock:\n%s",
