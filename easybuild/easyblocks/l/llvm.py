@@ -622,12 +622,15 @@ class EB_LLVM(CMakeMake):
         # Supported options are 'compiler-rt', 'libc', 'openmp', 'libcxx', 'libcxxabi', 'flang-rt'
         # In LLVM 22/23, only OpenMP is fully supported
         # In LLVM 24+, additional runtimes can be specified via amdgcn_runtimes parameter
+        # Note: amdgcn_runtimes are NOT filtered against final_runtimes because GPU target
+        # runtimes can include 'libc' and 'flang-rt' which are not built for the host
         if LooseVersion(self.version) >= '24' and self.cfg['amdgcn_runtimes']:
             per_target_runtimes = set(self.cfg['amdgcn_runtimes'])
             self.log.info("Using custom amdgcn_runtimes: %s", self.cfg['amdgcn_runtimes'])
         else:
             per_target_runtimes = {'openmp'}
-        per_target_runtimes &= set(self.final_runtimes)
+            # Only filter to final_runtimes for the default case (openmp only)
+            per_target_runtimes &= set(self.final_runtimes)
 
         for target_arch in target_archs:
             self._cmakeopts[f'RUNTIMES_{target_arch}_LLVM_ENABLE_RUNTIMES'] = \
