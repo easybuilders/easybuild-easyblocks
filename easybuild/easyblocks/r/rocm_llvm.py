@@ -34,7 +34,7 @@ import os
 from tempfile import mkdtemp
 
 from easybuild.tools import LooseVersion
-from easybuild.easyblocks.llvm import EB_LLVM, BUILD_TARGET_AMDGPU
+from easybuild.easyblocks.llvm import EB_LLVM, BUILD_TARGET_AMDGPU, RUNTIME_TARGET_AMDGPU
 from easybuild.tools.filetools import apply_regex_substitutions, remove_dir, which, copy_file
 from easybuild.tools.build_log import EasyBuildError
 from easybuild.tools.config import build_option
@@ -176,4 +176,9 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
             # otherwise.
             'LIBOMPTARGET_FORCE_DLOPEN_LIBHSA': 'OFF',
         })
+        # Use the same per-target install layout for the device runtimes (lib/<triple>/) as for the host runtimes
+        # (see LLVM_ENABLE_PER_TARGET_RUNTIME_DIR in _configure_general_build). Only needed in the final stage,
+        # which is the only one that builds the runtimes for the device targets.
+        if LooseVersion(self.version) >= LooseVersion('22') and self.amdgpu_target_cond:
+            self._cmakeopts[f'RUNTIMES_{RUNTIME_TARGET_AMDGPU}_LLVM_ENABLE_PER_TARGET_RUNTIME_DIR'] = 'ON'
         self._configure_general_build()
