@@ -208,6 +208,9 @@ class EB_LLVM(CMakeMake):
         extra_vars = CMakeMake.extra_options()
         extra_vars.update({
             'amd_gfx_list': [None, "DEPRECATED, list of AMDGPU targets to build for.", CUSTOM],
+            'amdgcn_runtimes': [None, "List of runtimes to build for amdgcn target. "
+                                      "Supported: 'compiler-rt', 'libc', 'libcxx', 'libcxxabi', 'flang-rt', 'openmp'. "
+                                      "Only used for LLVM >= 24. If None, defaults to ['openmp'].", CUSTOM],
             'assertions': [False, "Enable assertions.  Helps to catch bugs in Clang.", CUSTOM],
             'bootstrap': [True, "Build LLVM-Clang using itself", CUSTOM],
             'build_bolt': [False, "Build the LLVM bolt binary optimizer", CUSTOM],
@@ -587,7 +590,7 @@ class EB_LLVM(CMakeMake):
         options are removed from F90FLAGS and FFLAGS."""
         unsupported_flang_opts = set()
         if self.version >= '21':
-            if self.version < '23':
+            if self.version <= '24':
                 unsupported_flang_opts.update([
                     '-fmath-errno', '-fno-math-errno',
                     '-fno-unsafe-math-optimizations',
@@ -616,10 +619,18 @@ class EB_LLVM(CMakeMake):
             target_archs.append(RUNTIME_TARGET_NVPTX)
 
         # Then, enable runtime targets per accelerator arch
-        # Supported options are 'compiler-rt', 'libc', 'openmp', 'libcxx', 'libcxxabi'
-        # In LLVM 22, only OpenMP is fully supported, therefore skip remainder
-        per_target_runtimes = {'openmp'}
-        per_target_runtimes &= set(self.final_runtimes)
+        # Supported options are 'compiler-rt', 'libc', 'openmp', 'libcxx', 'libcxxabi', 'flang-rt'
+        # In LLVM 22/23, only OpenMP is fully supported
+        # In LLVM 24+, additional runtimes can be specified via amdgcn_runtimes parameter
+        # Note: amdgcn_runtimes are NOT filtered against final_runtimes because GPU target
+        # runtimes can include 'libc' and 'flang-rt' which are not built for the host
+        if LooseVersion(self.version) >= '24' and self.cfg['amdgcn_runtimes']:
+            per_target_runtimes = set(self.cfg['amdgcn_runtimes'])
+            self.log.info("Using custom amdgcn_runtimes: %s", self.cfg['amdgcn_runtimes'])
+        else:
+            per_target_runtimes = {'openmp'}
+            # Only filter to final_runtimes for the default case (openmp only)
+            per_target_runtimes &= set(self.final_runtimes)
 
         for target_arch in target_archs:
             self._cmakeopts[f'RUNTIMES_{target_arch}_LLVM_ENABLE_RUNTIMES'] = \
