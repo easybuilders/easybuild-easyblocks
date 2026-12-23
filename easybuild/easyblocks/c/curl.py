@@ -34,6 +34,7 @@ from easybuild.easyblocks.generic.configuremake import ConfigureMake
 from easybuild.framework.easyconfig import CUSTOM
 from easybuild.tools.build_log import EasyBuildError, print_warning
 from easybuild.tools.config import build_option
+from easybuild.tools.modules import get_software_root
 
 
 class EB_cURL(ConfigureMake):
@@ -58,7 +59,7 @@ class EB_cURL(ConfigureMake):
         if sysroot:
             self._add_sysroot_ca_bundle(sysroot)
 
-        # Explicitely disable, to avoid picking up system brotli
+        # Explicitly disable Brotli if it is not a dependency, to avoid picking up the system library
         # See https://github.com/easybuilders/easybuild-easyconfigs/pull/27543
         if not get_software_root('Brotli'):
             self.cfg.update('configopts', '--without-brotli')

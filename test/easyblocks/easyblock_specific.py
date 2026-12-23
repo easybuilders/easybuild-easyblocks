@@ -923,7 +923,7 @@ class EasyBlockSpecificTest(TestCase):
                                pytorch.get_test_results, error_log_dir / 'duplicate')
 
     def test_curl_sysroot_ca_bundle(self):
-        """Test use of CA bundle from sysroot in custom easyblock for cURL."""
+        """Test use of CA bundle from sysroot, and of --without-brotli, in custom easyblock for cURL."""
         # restore original value of sysroot build option at the end of this test, also when it fails
         self.addCleanup(update_build_option, 'sysroot', build_option('sysroot'))
 
@@ -946,6 +946,7 @@ class EasyBlockSpecificTest(TestCase):
         # - sysroot: value for sysroot build option
         # - bundle_in_sysroot: whether <sysroot>/etc/ssl/certs/ca-certificates.crt exists
         # - ec_params: easyconfig parameters (on top of configopts = '--with-zlib')
+        # - brotli_root: value for $EBROOTBROTLI, set when Brotli is a dependency (if not specified, it is unset)
         # - configopts: expected configure options after configure step, or
         # - error: expected error pattern
         # - warning: expected warning (if not specified, no warning on missing CA bundle should be printed)
@@ -955,62 +956,69 @@ class EasyBlockSpecificTest(TestCase):
                 'sysroot': None,
                 'bundle_in_sysroot': True,
                 'ec_params': {'ca_bundle_sysroot': custom_bundle},
-                'configopts': ['--with-zlib'],
+                'configopts': ['--with-zlib', '--without-brotli'],
             },
             {
                 'descr': "sysroot, no CA bundle in sysroot: warning, no CA bundle option",
                 'sysroot': sysroot,
                 'bundle_in_sysroot': False,
-                'configopts': ['--with-zlib'],
+                'configopts': ['--with-zlib', '--without-brotli'],
                 'warning': missing_bundle_warning,
             },
             {
                 'descr': "sysroot, CA bundle in sysroot: CA bundle option is added",
                 'sysroot': sysroot,
                 'bundle_in_sysroot': True,
-                'configopts': ['--with-zlib', f'--with-ca-bundle={sysroot_bundle}'],
+                'configopts': ['--with-zlib', f'--with-ca-bundle={sysroot_bundle}', '--without-brotli'],
             },
             {
                 'descr': "sysroot, CA path already in configopts: left alone",
                 'sysroot': sysroot,
                 'bundle_in_sysroot': True,
                 'ec_params': {'configopts': '--with-zlib --with-ca-path=/etc/ssl/certs'},
-                'configopts': ['--with-zlib', '--with-ca-path=/etc/ssl/certs'],
+                'configopts': ['--with-zlib', '--with-ca-path=/etc/ssl/certs', '--without-brotli'],
             },
             {
                 'descr': "sysroot, CA bundle disabled in configopts: left alone",
                 'sysroot': sysroot,
                 'bundle_in_sysroot': True,
                 'ec_params': {'configopts': '--with-zlib --without-ca-bundle'},
-                'configopts': ['--with-zlib', '--without-ca-bundle'],
+                'configopts': ['--with-zlib', '--without-ca-bundle', '--without-brotli'],
             },
             {
                 'descr': "sysroot, CA bundle already in preconfigopts: left alone",
                 'sysroot': sysroot,
                 'bundle_in_sysroot': True,
                 'ec_params': {'preconfigopts': 'CONFIGURE_EXTRA="--with-ca-bundle=/etc/ssl/cert.pem" '},
-                'configopts': ['--with-zlib'],
+                'configopts': ['--with-zlib', '--without-brotli'],
             },
             {
                 'descr': "sysroot, ca_bundle_sysroot = False: no CA bundle option",
                 'sysroot': sysroot,
                 'bundle_in_sysroot': True,
                 'ec_params': {'ca_bundle_sysroot': False},
-                'configopts': ['--with-zlib'],
+                'configopts': ['--with-zlib', '--without-brotli'],
             },
             {
                 'descr': "sysroot, ca_bundle_sysroot = True: CA bundle from sysroot is used",
                 'sysroot': sysroot,
                 'bundle_in_sysroot': True,
                 'ec_params': {'ca_bundle_sysroot': True},
-                'configopts': ['--with-zlib', f'--with-ca-bundle={sysroot_bundle}'],
+                'configopts': ['--with-zlib', f'--with-ca-bundle={sysroot_bundle}', '--without-brotli'],
             },
             {
                 'descr': "sysroot, ca_bundle_sysroot set to custom path: custom CA bundle is used",
                 'sysroot': sysroot,
                 'bundle_in_sysroot': True,
                 'ec_params': {'ca_bundle_sysroot': custom_bundle},
-                'configopts': ['--with-zlib', f'--with-ca-bundle={custom_bundle}'],
+                'configopts': ['--with-zlib', f'--with-ca-bundle={custom_bundle}', '--without-brotli'],
+            },
+            {
+                'descr': "Brotli is a dependency: --without-brotli is not added",
+                'sysroot': None,
+                'bundle_in_sysroot': True,
+                'brotli_root': '/software/Brotli/1.1.0',
+                'configopts': ['--with-zlib'],
             },
             {
                 'descr': "sysroot, ca_bundle_sysroot set to relative path: error",
@@ -1036,6 +1044,11 @@ class EasyBlockSpecificTest(TestCase):
                     write_file(sysroot_bundle, '')
                 else:
                     remove_file(sysroot_bundle)
+
+                # original environment is restored in tearDown
+                os.environ.pop('EBROOTBROTLI', None)
+                if 'brotli_root' in test_case:
+                    os.environ['EBROOTBROTLI'] = test_case['brotli_root']
 
                 ec_params = {'configopts': '--with-zlib'}
                 ec_params.update(test_case.get('ec_params', {}))
