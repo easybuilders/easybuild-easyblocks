@@ -58,10 +58,11 @@ class EB_cURL(ConfigureMake):
         if sysroot:
             self._add_sysroot_ca_bundle(sysroot)
 
-       # Explicitely disable, to avoid picking up system brotli
-       # See https://github.com/easybuilders/easybuild-easyconfigs/pull/27543
-       if not get_software_root('Brotli'):
-           self.cfg.update('configopts', '--without-brotli')
+        # Explicitely disable, to avoid picking up system brotli
+        # See https://github.com/easybuilders/easybuild-easyconfigs/pull/27543
+        if not get_software_root('Brotli'):
+            self.cfg.update('configopts', '--without-brotli')
+
         return super().configure_step(*args, **kwargs)
 
     def _add_sysroot_ca_bundle(self, sysroot):
