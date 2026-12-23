@@ -100,6 +100,7 @@ class EB_GROMACS(CMakeMake):
             self.libext = 'a'
 
         self.with_cuda_support = get_software_root('CUDA') is not None or 'CUDA' in self.cfg.dependency_names()
+        self.with_hip_support = get_software_root('HIP') is not None or 'HIP' in self.cfg.dependency_names()
 
     def get_gromacs_arch(self):
         """Determine value of GMX_SIMD CMake flag based on optarch string.
@@ -154,9 +155,24 @@ class EB_GROMACS(CMakeMake):
         return res
 
     @property
-    def is_double_precision_cuda_build(self):
-        """Check if the current build step involves double precision and CUDA"""
-        return self.with_cuda_support and self.double_prec_pattern in self.cfg['configopts']
+    def gpu_backend(self):
+        """
+        GPU backend (if any) GROMACS is built with, based on the dependencies:
+        'CUDA' if CUDA is a dependency, 'HIP' if HIP is a dependency, None otherwise.
+        """
+        if self.with_cuda_support and self.with_hip_support:
+            raise EasyBuildError("Both CUDA and HIP are listed as dependencies, but GROMACS can only be built "
+                                 "with one GPU backend at a time.")
+        if self.with_cuda_support:
+            return 'CUDA'
+        if self.with_hip_support:
+            return 'HIP'
+        return None
+
+    @property
+    def is_double_precision_gpu_build(self):
+        """Check if the current build step involves double precision and a GPU backend (CUDA or HIP)"""
+        return bool(self.gpu_backend) and self.double_prec_pattern in self.cfg['configopts']
 
     def prepare_step(self, *args, **kwargs):
         """Custom prepare step for GROMACS."""
@@ -183,9 +199,9 @@ class EB_GROMACS(CMakeMake):
         gromacs_version = LooseVersion(self.version)
 
         if gromacs_version >= '4.6':
-            cuda_root = get_software_root('CUDA')
-            if self.with_cuda_support and cuda_root:
-                # CUDA with double precision is currently not supported in GROMACS yet
+            gpu_backend = self.gpu_backend
+            if gpu_backend:
+                # CUDA and HIP with double precision are currently not supported in GROMACS yet
                 # If easyconfig explicitly have double_precision=True error out,
                 # otherwise warn about it and skip the double precision build
                 if self.cfg.get('double_precision'):
@@ -203,37 +219,58 @@ class EB_GROMACS(CMakeMake):
                     self.log.info("skipping configure step")
                     return
 
-                if gromacs_version >= '2021':
-                    self.cfg.update('configopts', "-DGMX_GPU=CUDA")
-                else:
-                    self.cfg.update('configopts', "-DGMX_GPU=ON")
-                self.cfg.update('configopts', "-DCUDA_TOOLKIT_ROOT_DIR=%s" % cuda_root)
+                if gpu_backend == 'CUDA':
+                    cuda_root = get_software_root('CUDA')
+                    if gromacs_version >= '2021':
+                        self.cfg.update('configopts', "-DGMX_GPU=CUDA")
+                    else:
+                        self.cfg.update('configopts', "-DGMX_GPU=ON")
+                    self.cfg.update('configopts', "-DCUDA_TOOLKIT_ROOT_DIR=%s" % cuda_root)
 
-                # Set CUDA capabilities based on template value.
-                if '-DGMX_CUDA_TARGET_SM' not in self.cfg['configopts']:
-                    cuda_cc_semicolon_sep = self.cfg.get_cuda_cc_template_value(
-                        "cuda_cc_semicolon_sep").replace('.', '')
-                    self.cfg.update('configopts', '-DGMX_CUDA_TARGET_SM="%s"' % cuda_cc_semicolon_sep)
+                    # Set CUDA capabilities based on template value.
+                    if '-DGMX_CUDA_TARGET_SM' not in self.cfg['configopts']:
+                        cuda_cc_semicolon_sep = self.cfg.get_cuda_cc_template_value(
+                            "cuda_cc_semicolon_sep").replace('.', '')
+                        self.cfg.update('configopts', '-DGMX_CUDA_TARGET_SM="%s"' % cuda_cc_semicolon_sep)
 
-                # Enable cuFFTMp or HeFFTe support for multi-GPU FFT support (added in v2023)
-                # if one of them (not both) is listed as a dependency
-                heffte_root = get_software_root('HeFFTe')
-                cufftmp_root = get_software_root('cuFFTMp')
-                if heffte_root and cufftmp_root:
-                    raise EasyBuildError("HeFFTe and cuFFTMp are both listed as dependency, but cannot be combined.")
-                if gromacs_version >= '2023' and heffte_root:
-                    self.cfg.update('configopts', '-DGMX_USE_HEFFTE=ON')
-                    self.cfg.update('configopts', '-DHeffte_ROOT=%s' % heffte_root)
-                if gromacs_version >= '2023' and cufftmp_root:
-                    self.cfg.update('configopts', '-DGMX_USE_CUFFTMP=ON')
-                    self.cfg.update('configopts', '-DcuFFTMp_ROOT=%s' % cufftmp_root)
-                    # Prevent that we pick up the cufft.h from CUDA itself instead of the one provided by cuFFTMp
-                    # by making a symlink to the latter in the GROMACS source dir (which is first in the search path)
-                    cufft_header = os.path.join(cufftmp_root, 'include', 'cufft.h')
-                    symlink(cufft_header, os.path.join(self.cfg['start_dir'], 'src', 'include', 'cufft.h'))
+                    # Enable cuFFTMp or HeFFTe support for multi-GPU FFT support (added in v2023)
+                    # if one of them (not both) is listed as a dependency
+                    heffte_root = get_software_root('HeFFTe')
+                    cufftmp_root = get_software_root('cuFFTMp')
+                    if heffte_root and cufftmp_root:
+                        raise EasyBuildError("HeFFTe and cuFFTMp are both listed as dependency, "
+                                             "but cannot be combined.")
+                    if gromacs_version >= '2023' and heffte_root:
+                        self.cfg.update('configopts', '-DGMX_USE_HEFFTE=ON')
+                        self.cfg.update('configopts', '-DHeffte_ROOT=%s' % heffte_root)
+                    if gromacs_version >= '2023' and cufftmp_root:
+                        self.cfg.update('configopts', '-DGMX_USE_CUFFTMP=ON')
+                        self.cfg.update('configopts', '-DcuFFTMp_ROOT=%s' % cufftmp_root)
+                        # Prevent that we pick up the cufft.h from CUDA itself instead of the one provided by cuFFTMp
+                        # by making a symlink to the latter in the GROMACS source dir (which is first in the search
+                        # path)
+                        cufft_header = os.path.join(cufftmp_root, 'include', 'cufft.h')
+                        symlink(cufft_header, os.path.join(self.cfg['start_dir'], 'src', 'include', 'cufft.h'))
+
+                elif gpu_backend == 'HIP':
+                    # HIP backend was introduced in GROMACS 2025.0 (AMD GPU support was previously only
+                    # available through OpenCL/SYCL)
+                    if gromacs_version < '2025.0':
+                        raise EasyBuildError("HIP support requires GROMACS 2025.0 or newer, found %s", self.version)
+
+                    self.cfg.update('configopts', "-DGMX_GPU=HIP")
+
+                    # Set AMD GPU architectures based on template value (comma-separated, as expected by GROMACS)
+                    if '-DGMX_HIP_TARGET_ARCH' not in self.cfg['configopts']:
+                        amdgcn_cc_comma_sep = self.cfg.get_amdgcn_cc_template_value('amdgcn_capabilities')
+                        self.cfg.update('configopts', '-DGMX_HIP_TARGET_ARCH="%s"' % amdgcn_cc_comma_sep)
+
+                    # GROMACS uses VkFFT for HIP builds by default, use rocFFT if it is available
+                    if get_software_root('rocFFT') and '-DGMX_GPU_FFT_LIBRARY' not in self.cfg['configopts']:
+                        self.cfg.update('configopts', "-DGMX_GPU_FFT_LIBRARY=rocFFT")
             else:
-                # explicitly disable GPU support if CUDA is not available,
-                # to avoid that GROMACS finds and uses a system-wide CUDA compiler
+                # explicitly disable GPU support if no GPU backend is available,
+                # to avoid that GROMACS finds and uses a system-wide CUDA/HIP compiler
                 self.cfg.update('configopts', "-DGMX_GPU=OFF")
 
         # PLUMED detection
@@ -398,8 +435,12 @@ class EB_GROMACS(CMakeMake):
                 self.cfg.update('configopts', "-DGMXAPI=ON")
 
                 if gromacs_version >= '2020':
-                    # build Python bindings if Python is loaded as a dependency
-                    python_root = get_software_root('Python')
+                    # build Python bindings if Python is listed as a dependency
+                    # (but only if it's a direct dependency of the GROMACS easyconfig, otherwise one might not
+                    # have all build dependencies available to build the Python package)
+                    python_root = None
+                    if 'Python' in self.cfg.dependency_names():
+                        python_root = get_software_root('Python')
                     if self.cfg['python_pkg'] and not python_root:
                         msg = "Building Python gmxapi has been requested but Python is not listed as a dependency."
                         raise EasyBuildError(msg)
@@ -540,11 +581,11 @@ class EB_GROMACS(CMakeMake):
 
     def build_step(self):
         """
-        Custom build step for GROMACS; Skip if CUDA is enabled and the current
+        Custom build step for GROMACS; Skip if a GPU backend (CUDA/HIP) is enabled and the current
         iteration is for double precision
         """
 
-        if self.is_double_precision_cuda_build:
+        if self.is_double_precision_gpu_build:
             self.log.info("skipping build step")
         else:
             super().build_step()
@@ -552,7 +593,7 @@ class EB_GROMACS(CMakeMake):
     def test_step(self):
         """Run the basic tests (but not necessarily the full regression tests) using make check"""
 
-        if self.is_double_precision_cuda_build:
+        if self.is_double_precision_gpu_build:
             self.log.info("skipping test step")
         else:
             # allow to escape testing by setting runtest to False
@@ -583,6 +624,17 @@ class EB_GROMACS(CMakeMake):
                 # make very sure OMP_NUM_THREADS is set to 1, to avoid hanging GROMACS regression test
                 env.setvar('OMP_NUM_THREADS', '1')
 
+                # Allow MPI oversubscription since GROMACS has tests that hardcode the number of MPI ranks
+                # To avoid failures in the test step when fewer slots are available (e.g. when running in
+                # a SLURM job with '-n 1')
+                if self.toolchain.mpi_family() == toolchain.OPENMPI:
+                    # OpenMPI version is unknown if OpenMPI is provided by another module (like NVHPC)
+                    ompi_ver = get_software_version('OpenMPI')
+                    if not ompi_ver or LooseVersion(ompi_ver) >= LooseVersion('5.0'):
+                        env.setvar('PRTE_MCA_rmaps_default_mapping_policy', ':oversubscribe')
+                    if not ompi_ver or LooseVersion(ompi_ver) < LooseVersion('5.0'):
+                        env.setvar('OMPI_MCA_rmaps_base_oversubscribe', 'true')
+
                 if self.cfg['runtest'] is None or isinstance(self.cfg['runtest'], bool):
                     self.cfg['runtest'] = 'check'
 
@@ -607,8 +659,8 @@ class EB_GROMACS(CMakeMake):
         """
         Custom install step for GROMACS; figure out where libraries were installed to.
         """
-        # Skipping if CUDA is enabled and the current iteration is double precision
-        if self.is_double_precision_cuda_build:
+        # Skipping if a GPU backend (CUDA/HIP) is enabled and the current iteration is double precision
+        if self.is_double_precision_gpu_build:
             self.log.info("skipping install step")
         else:
             # run 'make install' in parallel since it involves more compilation
@@ -749,7 +801,7 @@ class EB_GROMACS(CMakeMake):
         bin_files = []
 
         dsuff = None
-        if not self.with_cuda_support:
+        if not self.gpu_backend:
             for configopts in configopts_list:
                 # add the _d suffix to the suffix, in case of double precision
                 if self.double_prec_pattern in configopts:
