@@ -54,7 +54,7 @@ from easybuild.framework.easyblock import EasyBlock, get_easyblock_instance
 from easybuild.framework.easyconfig.easyconfig import EasyConfig, process_easyconfig
 from easybuild.tools import config
 from easybuild.tools.build_log import EasyBuildError
-from easybuild.tools.config import GENERAL_CLASS, get_module_syntax, update_build_option
+from easybuild.tools.config import GENERAL_CLASS, get_module_syntax
 from easybuild.tools.environment import modify_env
 from easybuild.tools.filetools import adjust_permissions, mkdir, move_file, remove_dir, symlink, write_file
 from easybuild.tools.modules import modules_tool
@@ -725,6 +725,59 @@ class EasyBlockSpecificTest(TestCase):
             expected_target = os.path.join(wrappers_dir, '%s.wrapper' % cmd, cmd)
             self.assertEqual(os.path.realpath(cmd_path), os.path.realpath(expected_target))
 
+    def _numpy_app(self, version):
+        """Return an EB_numpy instance for a SYSTEM-toolchain easyconfig."""
+        ec_path = os.path.join(self.tmpdir, 'numpy-%s.eb' % version)
+        write_file(ec_path, '\n'.join([
+            'easyblock = "EB_numpy"',
+            'name = "numpy"',
+            'version = "%s"' % version,
+            'homepage = "https://numpy.org"',
+            'description = "NumPy test easyconfig."',
+            'toolchain = SYSTEM',
+            'sources = []',
+        ]))
+        return EB_numpy(EasyConfig(ec_path))
+
+    def test_numpy_generic_cpu_baseline(self):
+        """cpu-baseline=none is added only for a generic x86-64 Meson build."""
+        none_opt = '-Csetup-args=-Dcpu-baseline=none'
+        orig_optarch = config.update_build_option('optarch', OPTARCH_GENERIC)
+
+        def apply(version, arch=X86_64, installopts=''):
+            app = self._numpy_app(version)
+            if installopts:
+                app.cfg['installopts'] = installopts
+            with mock.patch('easybuild.easyblocks.n.numpy.get_cpu_architecture', return_value=arch):
+                app._set_generic_x86_64_cpu_baseline()
+            return app
+
+        try:
+            generic = apply('2.4.6')
+            self.assertIn(none_opt, generic.cfg['installopts'])
+            generic.close_log()
+
+            config.update_build_option('optarch', None)
+            native = apply('2.4.6')
+            self.assertNotIn(none_opt, native.cfg['installopts'])
+            native.close_log()
+
+            config.update_build_option('optarch', OPTARCH_GENERIC)
+            arm = apply('2.4.6', arch=AARCH64)
+            self.assertNotIn(none_opt, arm.cfg['installopts'])
+            arm.close_log()
+
+            old = apply('1.25.1')
+            self.assertNotIn('cpu-baseline=', old.cfg['installopts'])
+            old.close_log()
+
+            kept = '-Csetup-args=-Dcpu-baseline=native'
+            preset = apply('2.4.6', installopts=kept)
+            self.assertEqual(preset.cfg['installopts'], kept)
+            preset.close_log()
+        finally:
+            config.update_build_option('optarch', orig_optarch)
+
     def test_translate_lammps_version(self):
         """Test translate_lammps_version function from LAMMPS easyblock"""
         lammps_versions = {
@@ -922,59 +975,6 @@ class EasyBlockSpecificTest(TestCase):
                                pytorch.get_test_results, error_log_dir / 'consistency')
         self.assertRaisesRegex(ValueError, "Duplicate test",
                                pytorch.get_test_results, error_log_dir / 'duplicate')
-
-    def _numpy_app(self, version):
-        """Return an EB_numpy instance for a SYSTEM-toolchain easyconfig."""
-        ec_path = os.path.join(self.tmpdir, 'numpy-%s.eb' % version)
-        write_file(ec_path, '\n'.join([
-            'easyblock = "EB_numpy"',
-            'name = "numpy"',
-            'version = "%s"' % version,
-            'homepage = "https://numpy.org"',
-            'description = "NumPy test easyconfig."',
-            'toolchain = SYSTEM',
-            'sources = []',
-        ]))
-        return EB_numpy(EasyConfig(ec_path))
-
-    def test_numpy_generic_cpu_baseline(self):
-        """cpu-baseline=none is added only for a generic x86-64 Meson build."""
-        none_opt = '-Csetup-args=-Dcpu-baseline=none'
-        orig_optarch = update_build_option('optarch', OPTARCH_GENERIC)
-
-        def apply(version, arch=X86_64, installopts=''):
-            app = self._numpy_app(version)
-            if installopts:
-                app.cfg['installopts'] = installopts
-            with mock.patch('easybuild.easyblocks.n.numpy.get_cpu_architecture', return_value=arch):
-                app._set_generic_x86_64_cpu_baseline()
-            return app
-
-        try:
-            generic = apply('2.4.6')
-            self.assertIn(none_opt, generic.cfg['installopts'])
-            generic.close_log()
-
-            update_build_option('optarch', None)
-            native = apply('2.4.6')
-            self.assertNotIn(none_opt, native.cfg['installopts'])
-            native.close_log()
-
-            update_build_option('optarch', OPTARCH_GENERIC)
-            arm = apply('2.4.6', arch=AARCH64)
-            self.assertNotIn(none_opt, arm.cfg['installopts'])
-            arm.close_log()
-
-            old = apply('1.25.1')
-            self.assertNotIn('cpu-baseline=', old.cfg['installopts'])
-            old.close_log()
-
-            kept = '-Csetup-args=-Dcpu-baseline=native'
-            preset = apply('2.4.6', installopts=kept)
-            self.assertEqual(preset.cfg['installopts'], kept)
-            preset.close_log()
-        finally:
-            update_build_option('optarch', orig_optarch)
 
 
 def suite(loader):
