@@ -439,7 +439,7 @@ class EB_GROMACS(CMakeMake):
                     # (but only if it's a direct dependency of the GROMACS easyconfig, otherwise one might not
                     # have all build dependencies available to build the Python package)
                     python_root = None
-                    if any(dep['name'] == 'Python' for dep in self.cfg.dependencies()):
+                    if 'Python' in self.cfg.dependency_names():
                         python_root = get_software_root('Python')
                     if self.cfg['python_pkg'] and not python_root:
                         msg = "Building Python gmxapi has been requested but Python is not listed as a dependency."
