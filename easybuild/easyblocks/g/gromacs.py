@@ -624,6 +624,17 @@ class EB_GROMACS(CMakeMake):
                 # make very sure OMP_NUM_THREADS is set to 1, to avoid hanging GROMACS regression test
                 env.setvar('OMP_NUM_THREADS', '1')
 
+                # Allow MPI oversubscription since GROMACS has tests that hardcode the number of MPI ranks
+                # To avoid failures in the test step when fewer slots are available (e.g. when running in
+                # a SLURM job with '-n 1')
+                if self.toolchain.mpi_family() == toolchain.OPENMPI:
+                    # OpenMPI version is unknown if OpenMPI is provided by another module (like NVHPC)
+                    ompi_ver = get_software_version('OpenMPI')
+                    if not ompi_ver or LooseVersion(ompi_ver) >= LooseVersion('5.0'):
+                        env.setvar('PRTE_MCA_rmaps_default_mapping_policy', ':oversubscribe')
+                    if not ompi_ver or LooseVersion(ompi_ver) < LooseVersion('5.0'):
+                        env.setvar('OMPI_MCA_rmaps_base_oversubscribe', 'true')
+
                 if self.cfg['runtest'] is None or isinstance(self.cfg['runtest'], bool):
                     self.cfg['runtest'] = 'check'
 
