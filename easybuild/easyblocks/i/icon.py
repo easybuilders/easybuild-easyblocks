@@ -194,13 +194,7 @@ class EB_ICON(ConfigureMake):
                 f'    -acc=gpu,verystrict -gpu={cuda_sm}"'
             ))
 
-            # nvcc's plain -arch= flag only accepts a single target (unlike NVHPC's -gpu=
-            # flag above), so build a real multi-arch fat binary via -gencode instead.
-            cuda_ccs = self.cfg.get_cuda_cc_template_value('cuda_int_comma_sep')
-            nvcc_gencode = ' '.join(
-                f'-gencode arch=compute_{cc},code=sm_{cc}' for cc in cuda_ccs.split(',')
-            )
-            self.cfg.update('configopts', f'CUDAFLAGS="-ccbin=$CXX -O3 {nvcc_gencode}"')
+            self.cfg.update('configopts', 'CUDAFLAGS="-ccbin=$CXX -O3 $CUDA_CFLAGS"')
 
             self.cfg.update('configopts', 'ICON_CFLAGS="$CFLAGS"')
             self.cfg.update('configopts', 'ICON_LDFLAGS="-Wl,--disable-new-dtags"')
