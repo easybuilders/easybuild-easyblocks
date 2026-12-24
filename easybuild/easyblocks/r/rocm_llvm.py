@@ -190,7 +190,13 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
         AMD does not build or test NVPTX offloading in its LLVM fork, so do not enable it just because
         CUDA compute capabilities are configured for the site. To enable it, set build_target_nvptx to True,
         or include 'NVPTX' or 'all' in build_targets.
+
+        The AMDGPU target is always built for ROCm-LLVM, so it can not be disabled.
         """
+        if self.cfg['build_target_amdgpu'] is False:
+            raise EasyBuildError("The AMDGPU target is always built for ROCm-LLVM, "
+                                 "build_target_amdgpu=False is not supported")
+
         build_targets = self.cfg['build_targets'] or []
         nvptx_in_build_targets = BUILD_TARGET_NVPTX in build_targets or 'all' in build_targets
         if self.cfg['build_target_nvptx'] is None and not nvptx_in_build_targets:
