@@ -49,6 +49,35 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
         # Path where the CMakeLists.txt of the 'amdllvm' tool is copied to
         self.amdllvm_cmakelists_copy_path = None
 
+    def _get_managed_cmake_opts(self):
+        """
+        Extend the CMake variables managed by the LLVM easyblock with the ones set by this easyblock.
+        These must not be set in 'configopts', see EB_LLVM._check_configopts for the reason.
+        """
+        managed = super()._get_managed_cmake_opts()
+
+        # Other parts of this easyblock rely on these:
+        # - AMDDeviceLibs_DIR (see _configure_general_build) points into the in-tree build of device-libs
+        # - the runtime library directory layout (get_runtime_lib_path) assumes per-target runtime directories
+        # Other variables set by this easyblock are only defaults and can be overridden in 'configopts'.
+        pinned_hint = ("it is fixed by the %s easyblock and cannot be changed from the easyconfig "
+                       "(an easyblock change is needed if you require a different value)" % self.__class__.__name__)
+        for key in ['LLVM_EXTERNAL_PROJECTS', 'LLVM_EXTERNAL_DEVICE_LIBS_SOURCE_DIR',
+                    'LLVM_ENABLE_PER_TARGET_RUNTIME_DIR']:
+            managed[key] = pinned_hint
+        if LooseVersion(self.version) >= LooseVersion('22'):
+            # Device-side counterpart of LLVM_ENABLE_PER_TARGET_RUNTIME_DIR. Listed explicitly, so that this hint is
+            # used instead of the generic one of the RUNTIMES_<triple>_* prefix in EB_LLVM.
+            managed['RUNTIMES_%s_LLVM_ENABLE_PER_TARGET_RUNTIME_DIR' % RUNTIME_TARGET_AMDGPU] = pinned_hint
+
+        # The sanity check expects the device runtime of each GFX architecture of the list
+        if LooseVersion('19') <= LooseVersion(self.version) < LooseVersion('20'):
+            managed['LIBOMPTARGET_AMDGCN_GFXLIST'] = (
+                "use --amdgcn-capabilities or the 'amdgcn_capabilities' easyconfig parameter"
+            )
+
+        return managed
+
     def _configure_general_build(self):
         super(EB_ROCm_minus_LLVM, self)._configure_general_build()
 
