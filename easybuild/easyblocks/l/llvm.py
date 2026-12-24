@@ -526,21 +526,29 @@ class EB_LLVM(CMakeMake):
         self.amdgpu_target_cond = (BUILD_TARGET_AMDGPU in build_targets) or all_target_cond
 
         if nvptx_forced is False and self.nvptx_target_cond:
-            raise EasyBuildError("NVPTX target explicitly disabled, but included in manually specified build targets")
+            msg = "Conflicting options specified: NVPTX target explicitly disabled (build_target_nvptx=False), "
+            msg += f"but included in manually specified build targets (build_targets: {build_targets})."
+            raise EasyBuildError(msg)
         if amdgpu_forced is False and self.amdgpu_target_cond:
-            raise EasyBuildError("AMDGPU target explicitly disabled, but included in manually specified build targets")
+            msg = "Conflicting options specified: AMDGPU target explicitely disabled (build_target_amdgpu=False), "
+            msg += f"but included in manually specified build targets (build_targets: {build_targets})."
+            raise EasyBuildError(msg)
         if cuda_dep and not self.nvptx_target_cond:
-            raise EasyBuildError("CUDA dependency detected, but NVPTX not in manually specified build targets")
+            msg = "CUDA dependency detected, but NVPTX not in manually specified build targets (build_targets: "
+            msg += f"{build_targets})."
+            raise EasyBuildError(msg)
         if cuda_cc_list and not self.nvptx_target_cond:
-            raise EasyBuildError(
-                "CUDA compute capabilities specified, but NVPTX not in manually specified build targets"
-            )
+            msg = f"CUDA compute capabilities specified ({cuda_cc_list}), but NVPTX not in manually specified build "
+            msg += f"targets (build_targets: {build_targets})."
+            raise EasyBuildError(msg)
         if rocr_dep and not self.amdgpu_target_cond:
-            raise EasyBuildError(
-                "ROCR-Runtime dependency detected, but AMDGPU not in manually specified build targets"
-            )
+            msg = "ROCR-Runtime dependency detected, but AMDGPU not in manually specified build targets "
+            msg += f"(build_targets: {build_targets})."
+            raise EasyBuildError(msg)
         if amd_gfx_list and not self.amdgpu_target_cond:
-            raise EasyBuildError("AMD GPU list specified, but AMDGPU not in manually specified build targets")
+            msg = "AMD GCN capabilities specified ({amd_gfx_list}), but AMDGPU not in manually specified build "
+            msg += f"targets (build_targets: {build_targets})."
+            raise EasyBuildError(msg)
 
         self.build_targets = build_targets or []
 
