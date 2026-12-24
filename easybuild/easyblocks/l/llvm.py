@@ -409,6 +409,8 @@ class EB_LLVM(CMakeMake):
         # not setting any value breaks module-only and sanity-check-only
         self.nvptx_target_cond = False
         self.amdgpu_target_cond = False
+        # Whether the build targets (incl. GPU offload targets) were determined already
+        self.build_targets_configured = False
 
         # CMake options passed to each build stage.
         # Will be cleared between stages. If arguments are needed in multiple stages,
@@ -530,7 +532,7 @@ class EB_LLVM(CMakeMake):
             msg += f"but included in manually specified build targets (build_targets: {build_targets})."
             raise EasyBuildError(msg)
         if amdgpu_forced is False and self.amdgpu_target_cond:
-            msg = "Conflicting options specified: AMDGPU target explicitely disabled (build_target_amdgpu=False), "
+            msg = "Conflicting options specified: AMDGPU target explicitly disabled (build_target_amdgpu=False), "
             msg += f"but included in manually specified build targets (build_targets: {build_targets})."
             raise EasyBuildError(msg)
         if cuda_dep and not self.nvptx_target_cond:
@@ -546,7 +548,7 @@ class EB_LLVM(CMakeMake):
             msg += f"(build_targets: {build_targets})."
             raise EasyBuildError(msg)
         if amd_gfx_list and not self.amdgpu_target_cond:
-            msg = "AMD GCN capabilities specified ({amd_gfx_list}), but AMDGPU not in manually specified build "
+            msg = f"AMD GCN capabilities specified ({amd_gfx_list}), but AMDGPU not in manually specified build "
             msg += f"targets (build_targets: {build_targets})."
             raise EasyBuildError(msg)
 
@@ -573,6 +575,7 @@ class EB_LLVM(CMakeMake):
 
         self.general_opts['CMAKE_BUILD_TYPE'] = self.build_type
         self.general_opts['LLVM_TARGETS_TO_BUILD'] = self.list_to_cmake_arg(build_targets)
+        self.build_targets_configured = True
 
     def get_dependency_root(self, name: str):
         """Get software root of dependency. Return None if it is not a dependecy."""
@@ -1771,7 +1774,7 @@ class EB_LLVM(CMakeMake):
             lib_dir_runtime = self.get_runtime_lib_path(self.installdir)
         shlib_ext = '.' + get_shared_lib_ext()
 
-        if not hasattr(self, 'nvptx_target_cond'):
+        if not self.build_targets_configured:
             # Need to perform the target configuration if not done already e.g. when running in `--module-only`
             # or `--sanity-check-only` modes
             self._configure_build_targets()

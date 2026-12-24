@@ -60,8 +60,6 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
         super().__init__(*args, **kwargs)
         # Path where the CMakeLists.txt of the 'amdllvm' tool is copied to
         self.amdllvm_cmakelists_copy_path = None
-        # Whether the build targets (incl. GPU offload targets) were determined already
-        self.build_targets_configured = False
 
     def _configure_general_build(self):
         super(EB_ROCm_minus_LLVM, self)._configure_general_build()
@@ -211,7 +209,6 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
             self.log.info("NVPTX target not explicitly requested, disabling it for ROCm-LLVM")
             self.cfg['build_target_nvptx'] = False
         super()._configure_build_targets()
-        self.build_targets_configured = True
 
     def _sanity_check_offload_compile(self):
         """
@@ -249,8 +246,8 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
     def sanity_check_step(self, *args, **kwargs):
         """Sanity check of the LLVM easyblock, and an OpenMP offload compile check if offloading was built."""
         if not self.build_targets_configured:
-            # when running with --module-only or --sanity-check-only the configure step was skipped,
-            # and the LLVM easyblock assumes that no GPU targets were built
+            # needed for the offload compile check, which runs before the sanity check of the LLVM easyblock;
+            # the configure step was skipped with --module-only or --sanity-check-only
             self._configure_build_targets()
 
         if self.cfg['build_openmp'] and self.cfg['build_openmp_offload']:
