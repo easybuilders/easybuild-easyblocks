@@ -463,7 +463,8 @@ class EB_LLVM(CMakeMake):
         add(['LLVM_ENABLE_PROJECTS', 'LLVM_ENABLE_RUNTIMES'],
             "use the 'build_*', 'use_polly', 'build_runtimes' and 'minimal' easyconfig parameters")
         add(['LLVM_TARGETS_TO_BUILD', 'LLVM_EXPERIMENTAL_TARGETS_TO_BUILD'],
-            "use the 'build_targets' easyconfig parameter (or --cuda-compute-capabilities/--amdgcn-capabilities)")
+            "use the 'build_targets', 'build_target_nvptx' or 'build_target_amdgpu' easyconfig parameters "
+            "(or --cuda-compute-capabilities/--amdgcn-capabilities)")
         add(['CMAKE_BUILD_TYPE'], "use the 'build_type' easyconfig parameter")
         add(['CMAKE_INSTALL_PREFIX'], "the installation prefix is set by EasyBuild")
         add(['BUILD_SHARED_LIBS', 'LLVM_BUILD_LLVM_DYLIB', 'LLVM_LINK_LLVM_DYLIB', 'LIBCXX_ENABLE_SHARED',
@@ -507,7 +508,8 @@ class EB_LLVM(CMakeMake):
                  'OPENMP_ENABLE_OMPT_TOOLS'], openmp_hint)
             if self.cfg['build_openmp_offload']:
                 add(['LIBOMPTARGET_OMPT_SUPPORT'], openmp_hint)
-                plugin_hint = ("it is derived from 'build_targets' (and the GPU capabilities/dependencies), "
+                plugin_hint = ("it is derived from the build targets ('build_targets', 'build_target_nvptx', "
+                               "'build_target_amdgpu') and the GPU capabilities/dependencies, "
                                "there is no separate easyconfig parameter")
                 if version >= '19':
                     add(['LIBOMPTARGET_PLUGINS_TO_BUILD', 'LIBOMPTARGET_DLOPEN_PLUGINS'], plugin_hint)
@@ -515,11 +517,13 @@ class EB_LLVM(CMakeMake):
                     add(['LIBOMPTARGET_FORCE_DLOPEN_LIBHSA', 'LIBOMPTARGET_FORCE_DLOPEN_LIBCUDA'], plugin_hint)
                 if version < '20.1':
                     add(['LIBOMPTARGET_DEVICE_ARCHITECTURES'],
-                        "it follows from --cuda-compute-capabilities/--amdgcn-capabilities")
+                        "it follows from --cuda-compute-capabilities/--amdgcn-capabilities, unless the corresponding "
+                        "target is disabled with 'build_target_nvptx'/'build_target_amdgpu'")
 
         if version >= '22':
             # Runtime targets for the GPU device runtimes, see _configure_target_runtimes
-            gpu_hint = "the device runtime targets follow from 'build_targets' (and the GPU capabilities/dependencies)"
+            gpu_hint = ("the device runtime targets follow from the build targets ('build_targets', "
+                        "'build_target_nvptx', 'build_target_amdgpu') and the GPU capabilities/dependencies")
             add(['LLVM_RUNTIME_TARGETS', 'RUNTIMES_%s_*' % RUNTIME_TARGET_AMDGPU,
                  'RUNTIMES_%s_*' % RUNTIME_TARGET_NVPTX], gpu_hint)
 
