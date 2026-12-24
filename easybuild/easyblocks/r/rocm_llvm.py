@@ -34,7 +34,7 @@ import os
 from tempfile import mkdtemp
 
 from easybuild.tools import LooseVersion
-from easybuild.easyblocks.llvm import EB_LLVM, BUILD_TARGET_AMDGPU, RUNTIME_TARGET_AMDGPU
+from easybuild.easyblocks.llvm import EB_LLVM, BUILD_TARGET_AMDGPU, BUILD_TARGET_NVPTX, RUNTIME_TARGET_AMDGPU
 from easybuild.tools.filetools import apply_regex_substitutions, remove_dir, which, copy_file
 from easybuild.tools.build_log import EasyBuildError
 from easybuild.tools.config import build_option
@@ -182,3 +182,24 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
         if LooseVersion(self.version) >= LooseVersion('22') and self.amdgpu_target_cond:
             self._cmakeopts[f'RUNTIMES_{RUNTIME_TARGET_AMDGPU}_LLVM_ENABLE_PER_TARGET_RUNTIME_DIR'] = 'ON'
         self._configure_general_build()
+
+    def _configure_build_targets(self):
+        """
+        Determine the build targets; the NVPTX target is only built for ROCm-LLVM if explicitly requested.
+
+        AMD does not build or test NVPTX offloading in its LLVM fork, so do not enable it just because
+        CUDA compute capabilities are configured for the site. To enable it, set build_target_nvptx to True,
+        or include 'NVPTX' or 'all' in build_targets.
+
+        The AMDGPU target is always built for ROCm-LLVM, so it can not be disabled.
+        """
+        if self.cfg['build_target_amdgpu'] is False:
+            raise EasyBuildError("The AMDGPU target is always built for ROCm-LLVM, "
+                                 "build_target_amdgpu=False is not supported")
+
+        build_targets = self.cfg['build_targets'] or []
+        nvptx_in_build_targets = BUILD_TARGET_NVPTX in build_targets or 'all' in build_targets
+        if self.cfg['build_target_nvptx'] is None and not nvptx_in_build_targets:
+            self.log.info("NVPTX target not explicitly requested, disabling it for ROCm-LLVM")
+            self.cfg['build_target_nvptx'] = False
+        super()._configure_build_targets()
