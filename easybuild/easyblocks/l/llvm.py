@@ -1791,9 +1791,11 @@ class EB_LLVM(CMakeMake):
                 offload_archs.extend(self.amd_gfx)
             else:
                 self.log.info("Skipping AMDGPU offload compile check, no AMD GPU architectures configured")
-        if self.nvptx_target_cond and self.cuda_cc:
+        if self.nvptx_target_cond:
+            if not self.cuda_cc:
+                self.log.info("Skipping NVPTX offload compile check, no CUDA compute capabilities configured")
             # compiling for NVPTX requires ptxas and nvlink from the CUDA toolkit, which may not be a dependency
-            if which('ptxas', on_error=IGNORE) and which('nvlink', on_error=IGNORE):
+            elif which('ptxas', on_error=IGNORE) and which('nvlink', on_error=IGNORE):
                 offload_archs.extend('sm_' + cc for cc in self.cuda_cc)
             else:
                 self.log.info("Skipping NVPTX offload compile check, ptxas and/or nvlink not found")
