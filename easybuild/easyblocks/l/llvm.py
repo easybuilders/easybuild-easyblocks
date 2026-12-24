@@ -435,6 +435,19 @@ class EB_LLVM(CMakeMake):
         A key ending with '*' is a prefix, matching all variables starting with it.
         Only depends on easyconfig parameters, dependencies and the version, so can be called from __init__.
 
+        Some configuration variables are only set (i.e. manged) by the easyblock if certain easyblock-specific options
+        are set. Those configuration variables are added conditionally, i.e. only if the easyblock-specific options
+        are such that they are actually set. Example: `install_libcxx_modules` passes the `LIBCXX_INSTALL_MODULES=ON`
+        to the configopts. Only if `install_libcxx_modules` is set will `LIBCXX_INSTALL_MODULES` be added to the
+        `managed` dict.
+
+        The `managed` dict can be used to detect if users set (potentially) conflicting options. For example, if they
+        set both `install_libcxx_modules=True` AND `configopts='LIBCXX_INSTALL_MODULES=ON'`.
+        It can NOT be used to tell users that set only the option in `configopts`
+        (e.g. `configopts='LIBCXX_INSTALL_MODULES=ON'`) to prefer the equivalent easyblock options
+        (e.g. `install_libcxx_modules`), since there is not always a one-to-one mapping: some easyblock options set
+        multiple configure options.
+
         Why this is needed: see _check_configopts. Every variable listed here is set by the easyblock based on its own
         options, and other parts of the easyblock rely on that same information. Subclasses that set additional
         CMake variables should extend this dict (call the parent method first), see e.g. EB_ROCm_minus_LLVM.
@@ -446,6 +459,7 @@ class EB_LLVM(CMakeMake):
             for key in keys:
                 managed[key] = hint
 
+        # These options are always set/managed by the easyblock
         add(['LLVM_ENABLE_PROJECTS', 'LLVM_ENABLE_RUNTIMES'],
             "use the 'build_*', 'use_polly', 'build_runtimes' and 'minimal' easyconfig parameters")
         add(['LLVM_TARGETS_TO_BUILD', 'LLVM_EXPERIMENTAL_TARGETS_TO_BUILD'],
@@ -467,6 +481,7 @@ class EB_LLVM(CMakeMake):
              'FFI_LIBRARY_DIR', 'LLVM_ENABLE_Z3_SOLVER', 'LLVM_Z3_INSTALL_DIR', 'LLDB_ENABLE_SWIG',
              'LIBOMP_OMPD_GDB_SUPPORT', 'LIBOMP_USE_HWLOC', 'LIBOMP_HWLOC_INSTALL_DIR'], dep_hint)
 
+        # These options are only set/managed by the easyblock if certain conditions are met
         if self.full_llvm:
             # Forced in the 2nd and 3rd stage to get a build without GCC dependencies (checked by the sanity check)
             add(self.remove_gcc_dependency_opts, "it is set by the 'full_llvm' easyconfig parameter")
