@@ -215,18 +215,21 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
 
     def _sanity_check_offload_compile(self):
         """
-        Compile and link a minimal OpenMP offload program for each offload target that was built.
+        Compile and link a minimal OpenMP offload program for each GPU architecture of the offload targets built.
 
         Checking for the presence of the device runtime is not sufficient: it may not link (as with NVPTX in the
         LLVM 19 based ROCm-LLVM). The program is not run, as build hosts usually do not have a matching GPU.
         """
         offload_archs = []
         if self.amdgpu_target_cond:
-            offload_archs.extend(self.amd_gfx[:1])
+            if self.amd_gfx:
+                offload_archs.extend(self.amd_gfx)
+            else:
+                self.log.info("Skipping AMDGPU offload compile check, no AMD GPU architectures configured")
         if self.nvptx_target_cond and self.cuda_cc:
             # compiling for NVPTX requires ptxas and nvlink from the CUDA toolkit, which is not a dependency
             if which('ptxas') and which('nvlink'):
-                offload_archs.append('sm_' + self.cuda_cc[0])
+                offload_archs.extend('sm_' + cc for cc in self.cuda_cc)
             else:
                 self.log.info("Skipping NVPTX offload compile check, ptxas and/or nvlink not found")
 
