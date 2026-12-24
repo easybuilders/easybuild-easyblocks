@@ -29,11 +29,12 @@ EasyBuild support for building and installing ROCm-LLVM, AMD's fork of the LLVM 
 @author: Bob Dröge (University of Groningen)
 @author: Jan Andre Reuter (jan@zyten.de)
 """
+import glob
 import os
 from tempfile import mkdtemp
 
 from easybuild.tools import LooseVersion
-from easybuild.easyblocks.llvm import EB_LLVM, BUILD_TARGET_AMDGPU
+from easybuild.easyblocks.llvm import EB_LLVM, BUILD_TARGET_AMDGPU, RUNTIME_TARGET_AMDGPU
 from easybuild.tools.filetools import apply_regex_substitutions, remove_dir, which, copy_file, write_file
 from easybuild.tools.build_log import EasyBuildError
 from easybuild.tools.config import build_option
@@ -64,16 +65,47 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
 
     def _configure_general_build(self):
         super(EB_ROCm_minus_LLVM, self)._configure_general_build()
-        self._cmakeopts.update({
-            'LLVM_EXTERNAL_PROJECTS': '"device-libs"',
-            'LLVM_EXTERNAL_DEVICE_LIBS_SOURCE_DIR': os.path.join(self.llvm_src_dir, 'amd', 'device-libs'),
+
+        cmake_opts = {
             'LLVM_ENABLE_PER_TARGET_RUNTIME_DIR': 'ON',
             'CLANG_DEFAULT_RTLIB': 'compiler-rt',
             'CLANG_DEFAULT_UNWINDLIB': 'libgcc',
             'DEFAULT_ROCM_PATH': self.installdir,
             'LIBOMP_COPY_EXPORTS': 'OFF',
             'CLANG_ENABLE_AMDCLANG': 'ON',
-        })
+        }
+
+        # Device-libs have to be built in one of two (mutually exclusive) ways:
+        # - in-tree, via LLVM_EXTERNAL_PROJECTS. This is always the case for LLVM < 22, and also when no
+        #   openmp/offload runtime is built (e.g. for the component that provides comgr, which needs device-libs).
+        # - as an ExternalProject from llvm/runtimes/CMakeLists.txt, which is triggered by defining
+        #   LIBOMPTARGET_EXTERNAL_PROJECT_ROCM_DEVICE_LIBS_PATH. This is used for LLVM >= 22 with openmp/offload.
+        # The latter is the newer approach, so we switch to that for LLVM versions that are capable of using it
+        omp_runtimes = 'openmp' in self.final_runtimes or 'offload' in self.final_runtimes
+        device_libs_in_tree = LooseVersion(self.version) < LooseVersion('22') or not omp_runtimes
+        device_libs_src = os.path.join(self.llvm_src_dir, 'amd', 'device-libs')
+        if device_libs_in_tree:
+            cmake_opts['LLVM_EXTERNAL_PROJECTS'] = '"device-libs"'
+            cmake_opts['LLVM_EXTERNAL_DEVICE_LIBS_SOURCE_DIR'] = device_libs_src
+        else:
+            cmake_opts['LIBOMPTARGET_EXTERNAL_PROJECT_ROCM_DEVICE_LIBS_PATH'] = device_libs_src
+
+        if LooseVersion(self.version) >= LooseVersion('22') and omp_runtimes:
+            # The offload runtime builds its own copy of ROCR-Runtime (as an ExternalProject, using the unified
+            # ROCr/thunk sources from rocm-systems). Both ROCm 7.2.3+ and ROCm 10.0+ use rocm-systems for this.
+            # The rocm-systems sources are extracted next to the sources of this component by the Bundle
+            rocm_systems_matches = glob.glob(os.path.join(self.start_dir, '..', 'rocm-systems-*'))
+            if len(rocm_systems_matches) == 1:
+                unified_rocr_path = os.path.join(rocm_systems_matches[0], 'projects', 'rocr-runtime')
+                cmake_opts.update({
+                    'OFFLOAD_EXTERNAL_PROJECT_UNIFIED_ROCR': 'ON',
+                    'LIBOMPTARGET_EXTERNAL_PROJECT_HSA_PATH': unified_rocr_path,
+                })
+            elif not build_option('extended_dry_run'):
+                raise EasyBuildError("Expected exactly one 'rocm-systems-*' directory next to %s (needed to build "
+                                     "ROCR-Runtime for the offload runtime), but found: %s",
+                                     self.start_dir, rocm_systems_matches)
+        self._cmakeopts.update(cmake_opts)
 
         amd_gfx_list = build_option('amdgcn_capabilities', default=[])
         if not amd_gfx_list and 'amdgcn_capabilities' in self.cfg:
@@ -94,10 +126,13 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
                 self._cmakeopts['LLVM_TARGETS_TO_BUILD'] += ";"
             self._cmakeopts['LLVM_TARGETS_TO_BUILD'] += 'AMDGPU'
 
-        intermediate_stage_dir = self.llvm_obj_dir_stage2 if self.cfg['bootstrap'] else self.llvm_obj_dir_stage1
-        self.runtimes_cmake_args['AMDDeviceLibs_DIR'] = os.path.join(
-            intermediate_stage_dir, 'tools', 'device-libs', 'lib64', 'cmake', 'AMDDeviceLibs'
-        )
+        if device_libs_in_tree:
+            # Device-libs are built in-tree, so tell the runtimes where to find them
+            intermediate_stage_dir = self.llvm_obj_dir_stage2 if self.cfg['bootstrap'] else self.llvm_obj_dir_stage1
+            self.runtimes_cmake_args['AMDDeviceLibs_DIR'] = os.path.join(
+                intermediate_stage_dir, 'tools', 'device-libs', 'lib64', 'cmake', 'AMDDeviceLibs'
+            )
+
         self._add_cmake_runtime_args()
 
     def configure_step(self):
@@ -113,7 +148,7 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
             # fix path to include dir for omp.h:
             omp_header_regex = [(r'\${CMAKE_BINARY_DIR}/projects/openmp/runtime/src',
                                 '${CMAKE_BINARY_DIR}/../../projects/openmp/runtime/src')]
-            apply_regex_substitutions(os.path.join(self.llvm_src_dir, 'offload',  'DeviceRTL', 'CMakeLists.txt'),
+            apply_regex_substitutions(os.path.join(self.llvm_src_dir, 'offload', 'DeviceRTL', 'CMakeLists.txt'),
                                       omp_header_regex)
 
         # ROCm hardcodes the path to the just built Clang. This interferes with our RPATH wrappers.
@@ -155,6 +190,11 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
             # otherwise.
             'LIBOMPTARGET_FORCE_DLOPEN_LIBHSA': 'OFF',
         })
+        # Use the same per-target install layout for the device runtimes (lib/<triple>/) as for the host runtimes
+        # (see LLVM_ENABLE_PER_TARGET_RUNTIME_DIR in _configure_general_build). Only needed in the final stage,
+        # which is the only one that builds the runtimes for the device targets.
+        if LooseVersion(self.version) >= LooseVersion('22') and self.amdgpu_target_cond:
+            self._cmakeopts[f'RUNTIMES_{RUNTIME_TARGET_AMDGPU}_LLVM_ENABLE_PER_TARGET_RUNTIME_DIR'] = 'ON'
         self._configure_general_build()
 
     def _configure_build_targets(self):

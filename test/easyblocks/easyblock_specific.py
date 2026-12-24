@@ -35,7 +35,7 @@ import sys
 import tempfile
 import textwrap
 from pathlib import Path
-from unittest import TestLoader, TextTestRunner
+from unittest import TestLoader, TextTestRunner, mock
 from test.easyblocks.module import cleanup
 
 import easybuild.tools.options as eboptions
@@ -46,16 +46,18 @@ import easybuild.easyblocks.l.lammps as lammps
 import easybuild.easyblocks.p.python as python
 import easybuild.easyblocks.p.pytorch as pytorch
 from easybuild.base.testing import TestCase
+from easybuild.easyblocks.curl import EB_cURL
 from easybuild.easyblocks.generic.cmakemake import det_cmake_version
+from easybuild.easyblocks.generic.configuremake import ConfigureMake
 from easybuild.easyblocks.generic.toolchain import Toolchain
 from easybuild.easyblocks.tensorflow import det_binutils_bin_path
 from easybuild.framework.easyblock import EasyBlock, get_easyblock_instance
 from easybuild.framework.easyconfig.easyconfig import process_easyconfig
 from easybuild.tools import config
 from easybuild.tools.build_log import EasyBuildError
-from easybuild.tools.config import GENERAL_CLASS, get_module_syntax
+from easybuild.tools.config import GENERAL_CLASS, build_option, get_module_syntax, update_build_option
 from easybuild.tools.environment import modify_env
-from easybuild.tools.filetools import adjust_permissions, mkdir, move_file, remove_dir, symlink, write_file
+from easybuild.tools.filetools import adjust_permissions, mkdir, move_file, remove_dir, remove_file, symlink, write_file
 from easybuild.tools.modules import modules_tool
 from easybuild.tools.options import set_tmpdir
 from easybuild.tools.run import RunShellCmdResult
@@ -919,6 +921,167 @@ class EasyBlockSpecificTest(TestCase):
                                pytorch.get_test_results, error_log_dir / 'consistency')
         self.assertRaisesRegex(ValueError, "Duplicate test",
                                pytorch.get_test_results, error_log_dir / 'duplicate')
+
+    def test_curl_sysroot_ca_bundle(self):
+        """Test use of CA bundle from sysroot, and of --without-brotli, in custom easyblock for cURL."""
+        # restore original value of sysroot build option at the end of this test, also when it fails
+        self.addCleanup(update_build_option, 'sysroot', build_option('sysroot'))
+
+        sysroot = os.path.join(self.tmpdir, 'sysroot')
+        sysroot_bundle = os.path.join(sysroot, 'etc', 'ssl', 'certs', 'ca-certificates.crt')
+        custom_bundle = os.path.join(self.tmpdir, 'custom-ca.crt')
+        write_file(custom_bundle, '')
+
+        ec_txt = '\n'.join([
+            "name = 'cURL'",
+            "version = '8.17.0'",
+            "homepage = 'https://curl.se'",
+            "description = 'just a test'",
+            "toolchain = SYSTEM",
+        ])
+        missing_bundle_warning = f"CA bundle {sysroot_bundle} not found in sysroot"
+        invalid_bundle_error = "ca_bundle_sysroot must be True, False or an absolute path to an existing file"
+
+        # Each test case specifies:
+        # - sysroot: value for sysroot build option
+        # - bundle_in_sysroot: whether <sysroot>/etc/ssl/certs/ca-certificates.crt exists
+        # - ec_params: easyconfig parameters (on top of configopts = '--with-zlib')
+        # - brotli_root: value for $EBROOTBROTLI, set when Brotli is a dependency (if not specified, it is unset)
+        # - configopts: expected configure options after configure step, or
+        # - error: expected error pattern
+        # - warning: expected warning (if not specified, no warning on missing CA bundle should be printed)
+        test_cases = [
+            {
+                'descr': "no sysroot: ca_bundle_sysroot is ignored",
+                'sysroot': None,
+                'bundle_in_sysroot': True,
+                'ec_params': {'ca_bundle_sysroot': custom_bundle},
+                'configopts': ['--with-zlib', '--without-brotli'],
+            },
+            {
+                'descr': "sysroot, no CA bundle in sysroot: warning, no CA bundle option",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': False,
+                'configopts': ['--with-zlib', '--without-brotli'],
+                'warning': missing_bundle_warning,
+            },
+            {
+                'descr': "sysroot, CA bundle in sysroot: CA bundle option is added",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': True,
+                'configopts': ['--with-zlib', f'--with-ca-bundle={sysroot_bundle}', '--without-brotli'],
+            },
+            {
+                'descr': "sysroot, CA path already in configopts: left alone",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': True,
+                'ec_params': {'configopts': '--with-zlib --with-ca-path=/etc/ssl/certs'},
+                'configopts': ['--with-zlib', '--with-ca-path=/etc/ssl/certs', '--without-brotli'],
+            },
+            {
+                'descr': "sysroot, CA bundle disabled in configopts: left alone",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': True,
+                'ec_params': {'configopts': '--with-zlib --without-ca-bundle'},
+                'configopts': ['--with-zlib', '--without-ca-bundle', '--without-brotli'],
+            },
+            {
+                'descr': "sysroot, CA bundle already in preconfigopts: left alone",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': True,
+                'ec_params': {'preconfigopts': 'CONFIGURE_EXTRA="--with-ca-bundle=/etc/ssl/cert.pem" '},
+                'configopts': ['--with-zlib', '--without-brotli'],
+            },
+            {
+                'descr': "sysroot, ca_bundle_sysroot = False: no CA bundle option",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': True,
+                'ec_params': {'ca_bundle_sysroot': False},
+                'configopts': ['--with-zlib', '--without-brotli'],
+            },
+            {
+                'descr': "sysroot, ca_bundle_sysroot = True: CA bundle from sysroot is used",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': True,
+                'ec_params': {'ca_bundle_sysroot': True},
+                'configopts': ['--with-zlib', f'--with-ca-bundle={sysroot_bundle}', '--without-brotli'],
+            },
+            {
+                'descr': "sysroot, ca_bundle_sysroot set to custom path: custom CA bundle is used",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': True,
+                'ec_params': {'ca_bundle_sysroot': custom_bundle},
+                'configopts': ['--with-zlib', f'--with-ca-bundle={custom_bundle}', '--without-brotli'],
+            },
+            {
+                'descr': "Brotli is a dependency: --without-brotli is not added",
+                'sysroot': None,
+                'bundle_in_sysroot': True,
+                'brotli_root': '/software/Brotli/1.1.0',
+                'configopts': ['--with-zlib'],
+            },
+            {
+                'descr': "sysroot, ca_bundle_sysroot set to relative path: error",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': True,
+                'ec_params': {'ca_bundle_sysroot': 'custom-ca.crt'},
+                'error': invalid_bundle_error,
+            },
+            {
+                'descr': "sysroot, ca_bundle_sysroot set to non-existing path: error",
+                'sysroot': sysroot,
+                'bundle_in_sysroot': True,
+                'ec_params': {'ca_bundle_sysroot': os.path.join(self.tmpdir, 'nosuchfile.crt')},
+                'error': invalid_bundle_error,
+            },
+        ]
+
+        for idx, test_case in enumerate(test_cases):
+            with self.subTest(test_case['descr']):
+                update_build_option('sysroot', test_case['sysroot'])
+
+                if test_case['bundle_in_sysroot']:
+                    write_file(sysroot_bundle, '')
+                else:
+                    remove_file(sysroot_bundle)
+
+                # original environment is restored in tearDown
+                os.environ.pop('EBROOTBROTLI', None)
+                if 'brotli_root' in test_case:
+                    os.environ['EBROOTBROTLI'] = test_case['brotli_root']
+
+                ec_params = {'configopts': '--with-zlib'}
+                ec_params.update(test_case.get('ec_params', {}))
+                # use a separate easyconfig file for each test case,
+                # since process_easyconfig caches parsed easyconfigs by path
+                test_ec = os.path.join(self.tmpdir, f'case{idx}', 'cURL-8.17.0.eb')
+                write_file(test_ec, '\n'.join([ec_txt] + [f'{key} = {val!r}' for key, val in ec_params.items()]))
+
+                curl_inst = get_easyblock_instance(process_easyconfig(test_ec)[0])
+                self.assertTrue(isinstance(curl_inst, EB_cURL))
+
+                # mock configure step of parent class, so ./configure is not actually run
+                with self.mocked_stderr() as stderr_buf:
+                    with mock.patch.object(ConfigureMake, 'configure_step') as parent_configure_step:
+                        # Check for error if we expect one
+                        if 'error' in test_case:
+                            with self.assertRaisesRegex(EasyBuildError, test_case['error']):
+                                curl_inst.configure_step()
+                        else:
+                            curl_inst.configure_step()
+                    stderr = stderr_buf.getvalue()
+
+                # If no error is expected, check that configopts maches the expected configopts
+                # And that the parent configure step was called (after modifying the configopts)
+                if 'error' not in test_case:
+                    self.assertEqual(curl_inst.cfg['configopts'].split(), test_case['configopts'])
+                    parent_configure_step.assert_called_once()
+
+                # Check for expected warning
+                if test_case.get('warning'):
+                    self.assertIn(test_case['warning'], stderr)
+                else:
+                    self.assertNotIn(missing_bundle_warning, stderr)
 
 
 def suite(loader):
