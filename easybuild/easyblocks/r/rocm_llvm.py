@@ -35,21 +35,9 @@ from tempfile import mkdtemp
 
 from easybuild.tools import LooseVersion
 from easybuild.easyblocks.llvm import EB_LLVM, BUILD_TARGET_AMDGPU, BUILD_TARGET_NVPTX, RUNTIME_TARGET_AMDGPU
-from easybuild.tools.filetools import apply_regex_substitutions, remove_dir, which, copy_file, write_file
+from easybuild.tools.filetools import apply_regex_substitutions, remove_dir, which, copy_file
 from easybuild.tools.build_log import EasyBuildError
 from easybuild.tools.config import build_option
-from easybuild.tools.run import run_shell_cmd
-
-
-# Minimal OpenMP offload program; without system headers, so it only depends on the installed compiler and runtimes
-OFFLOAD_MINIMAL_C_EXAMPLE = """
-int main(void) {
-    int sum = 0;
-    #pragma omp target teams distribute parallel for reduction(+:sum) map(tofrom: sum)
-    for (int i = 0; i < 1000; i++) sum += i;
-    return sum != 499500;
-}
-"""
 
 
 class EB_ROCm_minus_LLVM(EB_LLVM):
@@ -209,49 +197,3 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
             self.log.info("NVPTX target not explicitly requested, disabling it for ROCm-LLVM")
             self.cfg['build_target_nvptx'] = False
         super()._configure_build_targets()
-
-    def _sanity_check_offload_compile(self):
-        """
-        Compile and link a minimal OpenMP offload program for each GPU architecture of the offload targets built.
-
-        Checking for the presence of the device runtime is not sufficient: it may not link (as with NVPTX in the
-        LLVM 19 based ROCm-LLVM). The program is not run, as build hosts usually do not have a matching GPU.
-        """
-        offload_archs = []
-        if self.amdgpu_target_cond:
-            if self.amd_gfx:
-                offload_archs.extend(self.amd_gfx)
-            else:
-                self.log.info("Skipping AMDGPU offload compile check, no AMD GPU architectures configured")
-        if self.nvptx_target_cond and self.cuda_cc:
-            # compiling for NVPTX requires ptxas and nvlink from the CUDA toolkit, which is not a dependency
-            if which('ptxas') and which('nvlink'):
-                offload_archs.extend('sm_' + cc for cc in self.cuda_cc)
-            else:
-                self.log.info("Skipping NVPTX offload compile check, ptxas and/or nvlink not found")
-
-        if not offload_archs:
-            return
-
-        tmpdir = mkdtemp()
-        write_file(os.path.join(tmpdir, 'offload.c'), OFFLOAD_MINIMAL_C_EXAMPLE)
-        for offload_arch in offload_archs:
-            cmd = f"cd {tmpdir} && clang -fopenmp --offload-arch={offload_arch} offload.c -o offload_{offload_arch}"
-            res = run_shell_cmd(cmd, fail_on_error=False)
-            if res.exit_code != 0:
-                raise EasyBuildError("Failed to compile an OpenMP offload program for %s: %s",
-                                     offload_arch, res.output)
-            self.log.info("OpenMP offload compile check for %s passed", offload_arch)
-
-    def sanity_check_step(self, *args, **kwargs):
-        """Sanity check of the LLVM easyblock, and an OpenMP offload compile check if offloading was built."""
-        if not self.build_targets_configured:
-            # needed for the offload compile check, which runs before the sanity check of the LLVM easyblock;
-            # the configure step was skipped with --module-only or --sanity-check-only
-            self._configure_build_targets()
-
-        if self.cfg['build_openmp'] and self.cfg['build_openmp_offload']:
-            self.sanity_check_load_module(extra_modules=kwargs.get('extra_modules'))
-            self._sanity_check_offload_compile()
-
-        return super().sanity_check_step(*args, **kwargs)

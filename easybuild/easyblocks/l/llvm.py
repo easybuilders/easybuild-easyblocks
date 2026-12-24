@@ -133,6 +133,16 @@ GENERAL_OPTS = {
     'Python3_FIND_VIRTUALENV': 'STANDARD',
 }
 
+# Minimal OpenMP offload program; without system headers, so it only depends on the installed compiler and runtimes
+OFFLOAD_MINIMAL_C_EXAMPLE = """
+int main(void) {
+    int sum = 0;
+    #pragma omp target teams distribute parallel for reduction(+:sum) map(tofrom: sum)
+    for (int i = 0; i < 1000; i++) sum += i;
+    return sum != 499500;
+}
+"""
+
 LLVM_MINIMAL_CPP_EXAMPLE = """
 int main(int argc, char** argv){ return 0; }
 """
@@ -1767,6 +1777,35 @@ class EB_LLVM(CMakeMake):
             for suffix in ('.c', '.o', '.x'):
                 remove_file(f'{test_fn}{suffix}')
 
+    def _offload_compile_commands(self):
+        """
+        Return commands that compile and link a minimal OpenMP offload program for each GPU architecture of the
+        offload targets that were built. Should be called with the module of the installation loaded.
+
+        Checking for the presence of the device runtime is not sufficient, so we also test the link step here.
+        The program is not run, as build hosts usually do not have a matching GPU.
+        """
+        offload_archs = []
+        if self.amdgpu_target_cond:
+            if self.amd_gfx:
+                offload_archs.extend(self.amd_gfx)
+            else:
+                self.log.info("Skipping AMDGPU offload compile check, no AMD GPU architectures configured")
+        if self.nvptx_target_cond and self.cuda_cc:
+            # compiling for NVPTX requires ptxas and nvlink from the CUDA toolkit, which may not be a dependency
+            if which('ptxas', on_error=IGNORE) and which('nvlink', on_error=IGNORE):
+                offload_archs.extend('sm_' + cc for cc in self.cuda_cc)
+            else:
+                self.log.info("Skipping NVPTX offload compile check, ptxas and/or nvlink not found")
+
+        if not offload_archs:
+            return []
+
+        tmpdir = tempfile.mkdtemp()
+        write_file(os.path.join(tmpdir, 'offload.c'), OFFLOAD_MINIMAL_C_EXAMPLE)
+        return [f"cd {tmpdir} && clang -fopenmp --offload-arch={arch} offload.c -o offload_{arch}"
+                for arch in offload_archs]
+
     def sanity_check_step(self, custom_paths=None, custom_commands=None, *args, **kwargs):
         """Perform sanity checks on the installed LLVM."""
         lib_dir_runtime = None
@@ -2009,6 +2048,9 @@ class EB_LLVM(CMakeMake):
         # Here, we add the system libraries LLVM expects to find
         minimal_cpp_compiler_cmd += "$(llvm-config --link-static --system-libs all)"
         custom_commands.append(minimal_cpp_compiler_cmd)
+
+        if 'clang' in self.final_projects and self.cfg['build_openmp_offload']:
+            custom_commands.extend(self._offload_compile_commands())
 
         return super().sanity_check_step(custom_paths=custom_paths, custom_commands=custom_commands, *args, **kwargs)
 
