@@ -1786,8 +1786,9 @@ class EB_LLVM(CMakeMake):
         """
         if LooseVersion(self.version) >= '21':
             return '-nogpulib -Xoffload-linker -lompdevice'
-        lib_dir = os.path.join(self.installdir, self.get_runtime_lib_path(self.installdir))
-        return '-nogpulib ' + os.path.join(lib_dir, 'libomptarget.devicertl.a')
+        # before LLVM 19, OpenMP does not use the per-target runtime directory and installs its libraries in 'lib'
+        lib_dir = 'lib' if LooseVersion(self.version) < '19' else self.get_runtime_lib_path(self.installdir)
+        return '-nogpulib ' + os.path.join(self.installdir, lib_dir, 'libomptarget.devicertl.a')
 
     def _offload_compile_commands(self):
         """
