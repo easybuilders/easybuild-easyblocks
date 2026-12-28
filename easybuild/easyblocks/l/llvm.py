@@ -1777,6 +1777,18 @@ class EB_LLVM(CMakeMake):
             for suffix in ('.c', '.o', '.x'):
                 remove_file(f'{test_fn}{suffix}')
 
+    def _amdgpu_offload_compile_flags(self):
+        """
+        Return extra clang options for the AMDGPU offload compile check.
+
+        Plain LLVM does not provide the ROCm device libraries, so do not require them (-nogpulib), and link the
+        OpenMP device runtime explicitly since -nogpulib drops that too, as done in offload/test/lit.cfg.
+        """
+        if LooseVersion(self.version) >= '21':
+            return '-nogpulib -Xoffload-linker -lompdevice'
+        lib_dir = os.path.join(self.installdir, self.get_runtime_lib_path(self.installdir))
+        return '-nogpulib ' + os.path.join(lib_dir, 'libomptarget.devicertl.a')
+
     def _offload_compile_commands(self):
         """
         Return commands that compile and link a minimal OpenMP offload program for each GPU architecture of the
@@ -1805,8 +1817,11 @@ class EB_LLVM(CMakeMake):
 
         tmpdir = tempfile.mkdtemp()
         write_file(os.path.join(tmpdir, 'offload.c'), OFFLOAD_MINIMAL_C_EXAMPLE)
-        return [f"cd {tmpdir} && clang -fopenmp --offload-arch={arch} offload.c -o offload_{arch}"
-                for arch in offload_archs]
+        commands = []
+        for arch in offload_archs:
+            flags = self._amdgpu_offload_compile_flags() if arch in self.amd_gfx else ''
+            commands.append(f"cd {tmpdir} && clang -fopenmp --offload-arch={arch} offload.c {flags} -o offload_{arch}")
+        return commands
 
     def sanity_check_step(self, custom_paths=None, custom_commands=None, *args, **kwargs):
         """Perform sanity checks on the installed LLVM."""

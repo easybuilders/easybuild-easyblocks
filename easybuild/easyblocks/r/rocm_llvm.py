@@ -203,3 +203,7 @@ class EB_ROCm_minus_LLVM(EB_LLVM):
             self.log.info("NVPTX target not explicitly requested, disabling it for ROCm-LLVM")
             self.cfg['build_target_nvptx'] = False
         super()._configure_build_targets()
+
+    def _amdgpu_offload_compile_flags(self):
+        """ROCm-LLVM builds the ROCm device libraries itself, so a plain compile command should work."""
+        return ''
